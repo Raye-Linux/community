@@ -236,8 +236,19 @@ async fn staff_bans_for_good_and_sets_roles_but_never_makes_staff() {
     assert_eq!(app.req(&s, Method::POST, &role, Some(json!({"role": "moderator"}))).await.0, StatusCode::OK);
     let (_, me) = app.req(&ana, Method::GET, "/api/me", None).await;
     assert_eq!(me["role"], "moderator");
-    // A moderator cannot touch staff.
+    // A moderator cannot touch staff, nor delete what staff or another
+    // moderator wrote; staff can delete a moderator's message.
     assert_eq!(app.req(&ana, Method::POST, &format!("/api/mod/users/{staff_id}/mute"), Some(json!({"minutes": 5}))).await.0, StatusCode::FORBIDDEN);
+    let path = format!("/api/channels/{}/messages", app.channel("general").await);
+    let (_, m) = app.req(&s, Method::POST, &path, Some(json!({"body": "from staff"}))).await;
+    let staff_msg = format!("/api/messages/{}", m["id"].as_i64().unwrap());
+    assert_eq!(app.req(&ana, Method::DELETE, &staff_msg, None).await.0, StatusCode::FORBIDDEN);
+    let other = app.sign_in("Mod 2").await;
+    app.set_role(&other, "moderator").await;
+    let (_, m) = app.req(&other, Method::POST, &path, Some(json!({"body": "from a moderator"}))).await;
+    let mod_msg = format!("/api/messages/{}", m["id"].as_i64().unwrap());
+    assert_eq!(app.req(&ana, Method::DELETE, &mod_msg, None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(app.req(&s, Method::DELETE, &mod_msg, None).await.0, StatusCode::OK);
     assert_eq!(app.req(&s, Method::POST, &format!("/api/mod/users/{}/ban", ana.id), Some(json!({"reason": "for good"}))).await.0, StatusCode::OK);
     let (_, me) = app.req(&ana, Method::GET, "/api/me", None).await;
     assert_eq!((me["banned"].as_bool(), me["banned_until"].is_null()), (Some(true), true), "{me}");

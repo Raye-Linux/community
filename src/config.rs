@@ -1,0 +1,76 @@
+use std::net::SocketAddr;
+
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
+use ed25519_dalek::VerifyingKey;
+use uuid::Uuid;
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub database_url: String,
+    pub listen: SocketAddr,
+    /// Where people reach this server, without a trailing slash. Also the
+    /// only Origin a browser may send (WebSocket and every write).
+    pub base_url: String,
+    /// The account website, without a trailing slash.
+    pub account_url: String,
+    /// The public half of the key the account server signs tickets with.
+    pub ticket_key: VerifyingKey,
+    /// Behind nginx, the client address is X-Real-IP. Off by default:
+    /// trusting the header without a proxy lets anyone pick an address.
+    pub trust_proxy: bool,
+    /// Accounts made staff at sign-in. This only ever raises a role.
+    pub staff: Vec<Uuid>,
+}
+
+/// Plain http only on the loopback.
+pub fn url_ok(url: &str) -> bool {
+    (url.starts_with("https://") && url.len() > 8)
+        || url.starts_with("http://127.0.0.1:")
+        || url.starts_with("http://localhost:")
+}
+
+pub fn parse_public_key(s: &str) -> Result<VerifyingKey, String> {
+    let bytes = URL_SAFE_NO_PAD.decode(s.trim()).map_err(|_| "not base64url".to_string())?;
+    let arr: [u8; 32] = bytes.try_into().map_err(|_| "want 32 bytes".to_string())?;
+    VerifyingKey::from_bytes(&arr).map_err(|e| e.to_string())
+}
+
+impl Config {
+    pub fn https(&self) -> bool {
+        self.base_url.starts_with("https://")
+    }
+
+    pub fn from_env() -> Result<Config, String> {
+        let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+        let need = |k: &str| var(k).ok_or(format!("{k} is not set"));
+        let url = |k: &str| -> Result<String, String> {
+            let u = need(k)?.trim_end_matches('/').to_owned();
+            if url_ok(&u) {
+                Ok(u)
+            } else {
+                Err(format!("{k}: {u} is not https (or loopback)"))
+            }
+        };
+        let staff = match var("RAYE_COMMUNITY_STAFF") {
+            None => vec![],
+            Some(s) => s
+                .split(',')
+                .map(|p| p.trim().parse::<Uuid>().map_err(|e| format!("RAYE_COMMUNITY_STAFF: {e}")))
+                .collect::<Result<_, _>>()?,
+        };
+        Ok(Config {
+            database_url: need("RAYE_COMMUNITY_DATABASE_URL")?,
+            listen: var("RAYE_COMMUNITY_LISTEN")
+                .unwrap_or_else(|| "127.0.0.1:8790".into())
+                .parse()
+                .map_err(|e| format!("RAYE_COMMUNITY_LISTEN: {e}"))?,
+            base_url: url("RAYE_COMMUNITY_BASE_URL")?,
+            account_url: url("RAYE_COMMUNITY_ACCOUNT_URL")?,
+            ticket_key: parse_public_key(&need("RAYE_COMMUNITY_TICKET_PUBKEY")?)
+                .map_err(|e| format!("RAYE_COMMUNITY_TICKET_PUBKEY: {e}"))?,
+            trust_proxy: matches!(var("RAYE_COMMUNITY_TRUST_PROXY").as_deref(), Some("1" | "true" | "yes")),
+            staff,
+        })
+    }
+}

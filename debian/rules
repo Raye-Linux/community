@@ -1,0 +1,15 @@
+#!/usr/bin/make -f
+# Only the desktop window is packaged here. The server (Cargo.toml) is put
+# online from deploy/, not installed on desktops.
+%:
+	dh $@
+
+override_dh_auto_configure override_dh_auto_build override_dh_auto_install override_dh_auto_clean:
+
+override_dh_auto_test:
+	QT_QPA_PLATFORM=offscreen /usr/lib/qt6/bin/qmltestrunner -input app/tests
+	desktop-file-validate app/raye-community.desktop
+
+execute_after_dh_install:
+	install -D -m 0644 app/raye-community.png \
+		debian/raye-community/usr/share/icons/hicolor/256x256/apps/raye-community.png

@@ -1,0 +1,21 @@
+Source: raye-community
+Section: net
+Priority: optional
+Maintainer: techoraye <190692880+techoraye@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13),
+               qml-qt6, qt6-declarative-dev-tools, qml6-module-qttest,
+               qml6-module-qtquick, desktop-file-utils
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+Homepage: https://rayelinux.com
+
+Package: raye-community
+Architecture: all
+Depends: qml-qt6, qml6-module-qtquick, qml6-module-qtquick-controls,
+         qml6-module-qtquick-layouts, qml6-module-qtquick-window,
+         qml6-module-qtwebengine, ${misc:Depends}
+Description: Raye Community, the chat of Raye Linux
+ Talk with other people who use Raye, ask for help and keep up with the
+ Raye Team, signed in with your Raye account. The window keeps its own
+ sign-in, opens the chat and the Raye account sign-in only, and sends
+ every other link to your web browser.

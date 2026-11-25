@@ -1,0 +1,34 @@
+# Raye Community server. Example unit for the VM that will host it; the
+# settings go in /etc/raye-community/server.env (0600, see server.env.example).
+[Unit]
+Description=Raye Community chat server
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=raye-community
+Group=raye-community
+EnvironmentFile=/etc/raye-community/server.env
+ExecStart=/usr/local/bin/raye-community
+Restart=always
+RestartSec=5
+MemoryMax=512M
+# Open WebSocket feeds: one file each.
+LimitNOFILE=16384
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

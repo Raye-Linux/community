@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Raye Community
+Name[fr]=Raye Community
+GenericName=Chat
+GenericName[fr]=Discussion
+Comment=Chat with other Raye users, with your Raye account
+Comment[fr]=Discuter avec les autres utilisateurs de Raye, avec votre compte Raye
+Keywords=chat;community;friends;help;forum;
+Keywords[fr]=discussion;communauté;amis;aide;forum;
+Exec=/usr/lib/qt6/bin/qml /usr/share/raye-community/raye-community.qml
+Icon=raye-community
+Terminal=false
+Categories=Network;Chat;InstantMessaging;
+StartupNotify=true

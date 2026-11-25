@@ -22,6 +22,18 @@ ApplicationWindow {
     readonly property var allowed: [home, account]
     property bool failed: false
 
+    // Disk-based only once it has a name: switched here, before the first
+    // page, so the sign-in is saved and survives a restart.
+    Component.onCompleted: {
+        profile.offTheRecord = false;
+        view.url = win.home;
+    }
+
+    Shortcut {
+        sequences: [StandardKey.Quit, "Ctrl+W"]
+        onActivated: Qt.quit()
+    }
+
     // Its own saved sign-in, apart from any browser.
     WebEngineProfile {
         id: profile
@@ -34,7 +46,6 @@ ApplicationWindow {
         id: view
         anchors.fill: parent
         profile: profile
-        url: win.home
         backgroundColor: "#111114"
         settings.javascriptCanOpenWindows: false
         settings.localContentCanAccessRemoteUrls: false

@@ -7,7 +7,7 @@ use axum::response::{IntoResponse, Response};
 pub const INDEX: &str = include_str!("../web/index.html");
 pub const APP_JS: &str = include_str!("../web/app.js");
 pub const APP_CSS: &str = include_str!("../web/app.css");
-pub const LOGO: &[u8] = include_bytes!("../web/logo.svg");
+pub const LOGO: &[u8] = include_bytes!("../web/logo.png");
 
 fn asset(body: impl IntoResponse, kind: &'static str) -> Response {
     let mut r = (StatusCode::OK, body).into_response();
@@ -26,7 +26,7 @@ pub async fn style() -> Response {
     asset(APP_CSS, "text/css; charset=utf-8")
 }
 pub async fn logo() -> Response {
-    asset(LOGO, "image/svg+xml")
+    asset(LOGO, "image/png")
 }
 
 /// Sent with every response.

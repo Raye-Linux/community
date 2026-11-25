@@ -96,7 +96,7 @@ pub fn router(state: Shared) -> Router {
         .route("/", get(web::index))
         .route("/static/app.js", get(web::script))
         .route("/static/app.css", get(web::style))
-        .route("/static/logo.svg", get(web::logo))
+        .route("/static/logo.png", get(web::logo))
         .route("/healthz", get(|| async { "ok" }))
         .layer(middleware::from_fn_with_state(state.clone(), same_origin))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))

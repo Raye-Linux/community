@@ -21,6 +21,7 @@ ApplicationWindow {
     readonly property string account: Nav.setting(Qt.application.arguments, "account", "https://account.rayelinux.com")
     readonly property var allowed: [home, account]
     property bool failed: false
+    readonly property bool fr: Qt.locale().name.substring(0, 2) === "fr"
 
     // Disk-based only once it has a name: switched here, before the first
     // page, so the sign-in is saved and survives a restart.
@@ -88,18 +89,18 @@ ApplicationWindow {
             spacing: 14
             Label {
                 Layout.alignment: Qt.AlignHCenter
-                text: qsTr("Raye Community can't be reached right now.")
+                text: win.fr ? "Raye Community est injoignable pour le moment." : "Raye Community can't be reached right now."
                 color: "#f2f2f5"
                 font.pixelSize: 18
             }
             Label {
                 Layout.alignment: Qt.AlignHCenter
-                text: qsTr("Check your connection, then try again.")
+                text: win.fr ? "Vérifiez votre connexion, puis réessayez." : "Check your connection, then try again."
                 color: "#a8a8b3"
             }
             Button {
                 Layout.alignment: Qt.AlignHCenter
-                text: qsTr("Try again")
+                text: win.fr ? "Réessayer" : "Try again"
                 onClicked: { win.failed = false; view.url = win.home; view.reload(); }
             }
         }

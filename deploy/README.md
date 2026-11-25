@@ -3,7 +3,7 @@
 Nothing here is applied anywhere yet. What it takes:
 
 1. **A machine.** A small VM is enough (1 vCPU, 1 GB, 8 GB disk): the
-   server is one binary, about 6 MB in release, and keeps everything in
+   server is one binary, about 4 MB in release, and keeps everything in
    PostgreSQL. PostgreSQL 17 on the same VM, or a database on an existing
    server reached over its Unix socket or the LAN.
 2. **The database.** `setup-db.sql` as postgres, then (local socket)

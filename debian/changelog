@@ -1,5 +1,8 @@
-raye-community (1.0~beta1) resolute; urgency=medium
+raye-community (1.0~rc3) resolute; urgency=medium
 
-  * Raye Community beta: Raye's own chat, in Start, with your Raye account.
+  * Raye Community beta: Raye's own chat in Start, signed in with your
+    Raye account.
+  * The window keeps you signed in, opens other links in your web browser,
+    and says so when the chat can't be reached.
 
- -- techoraye <190692880+techoraye@users.noreply.github.com>  Wed, 25 Nov 2026 20:30:00 +0000
+ -- techoraye <190692880+techoraye@users.noreply.github.com>  Thu, 26 Nov 2026 02:00:00 +0000

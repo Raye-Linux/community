@@ -4,9 +4,9 @@ raye-community (1.0~rc3) resolute; urgency=medium
     Raye account.
   * The window keeps you signed in, opens other links in your web browser,
     and says so when the chat can't be reached.
-
   * Your role and your Raye account badges come from your Raye account, and
     badges show next to your name in the chat.
   * Roles are no longer set in the chat itself: the Raye Team sets them on
     the account site.
+
  -- techoraye <190692880+techoraye@users.noreply.github.com>  Thu, 26 Nov 2026 02:00:00 +0000

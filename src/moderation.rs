@@ -142,25 +142,6 @@ pub async fn unban(State(app): State<Shared>, Member(v): Member, Path(id): Path<
 }
 
 #[derive(Deserialize)]
-pub struct SetRole {
-    role: String,
-}
-
-/// `POST /api/staff/users/{id}/role` (staff): member or moderator. Staff is
-/// given in the server configuration only, by the owner.
-pub async fn set_role(State(app): State<Shared>, Member(v): Member, Path(id): Path<Uuid>, Json(b): Json<SetRole>) -> Result<Json<Value>> {
-    if v.role < Role::Staff {
-        return Err(Error::Forbidden);
-    }
-    let role = Role::parse(&b.role).filter(|r| *r < Role::Staff).ok_or(Error::Bad("bad_role"))?;
-    let old = target(&app, &v, id).await?;
-    sqlx::query("UPDATE members SET role = $2 WHERE account_id = $1").bind(id).bind(role.as_str()).execute(&app.db).await?;
-    log(&app, v.account_id, "role", Some(id), None, "", json!({"from": old.as_str(), "to": role.as_str()})).await?;
-    app.hub.to(&id, Personal::Event(json!({"type": "role", "role": role.as_str()})));
-    Ok(Json(json!({"ok": true})))
-}
-
-#[derive(Deserialize)]
 pub struct ReportFilter {
     status: Option<String>,
 }

@@ -26,8 +26,11 @@ Nothing here is applied anywhere yet. What it takes:
    the public name: in the lab, a rule `community.rayelinux.com` in the
    Cloudflare tunnel to nginx and a proxied CNAME to the tunnel. WebSockets
    pass through the tunnel as they are.
-6. **Staff.** The Raye account id of each staff person in
-   `RAYE_COMMUNITY_STAFF`, restart. Moderators are named from the page.
+6. **Staff.** Roles come from the Raye account, in the sign-in ticket: staff
+   is given on the account server (`raye-account-server role set <email>
+   staff`), moderators from its admin panel, and Raye Community takes the
+   role at each sign-in. `RAYE_COMMUNITY_STAFF` is only read for tickets of
+   an account server older than roles; leave it empty once both are updated.
 7. **Backups.** Messages, reports and the moderation log live only in this
    database: add it to the nightly database dump.
 

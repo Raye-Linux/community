@@ -24,6 +24,29 @@ pub struct Ticket {
     pub iat: i64,
     pub exp: i64,
     pub nonce: String,
+    /// The account's role. The account server decides it (one place for both
+    /// sites); absent from tickets of an account server older than roles.
+    #[serde(default)]
+    pub role: Option<String>,
+    /// Badge ids of the account, shown next to the name.
+    #[serde(default)]
+    pub badges: Vec<String>,
+}
+
+/// At most this many badges are kept from a ticket.
+pub const MAX_BADGES: usize = 16;
+
+/// The badge ids of a ticket that look like badge ids (a-z and `-`, short);
+/// anything else is dropped rather than shown.
+pub fn clean_badges(raw: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for b in raw {
+        let ok = (2..=24).contains(&b.len()) && b.bytes().all(|c| c.is_ascii_lowercase() || c == b'-');
+        if ok && !out.contains(b) && out.len() < MAX_BADGES {
+            out.push(b.clone());
+        }
+    }
+    out
 }
 
 #[derive(Debug, PartialEq, Eq)]

@@ -117,6 +117,7 @@ pub struct Viewer {
     pub account_id: Uuid,
     pub name: String,
     pub role: Role,
+    pub badges: Vec<String>,
     pub csrf: String,
     pub muted_until: Option<OffsetDateTime>,
     pub mute_reason: Option<String>,
@@ -146,16 +147,16 @@ impl FromRequestParts<Shared> for Viewer {
             return Err(Error::SignedOut);
         }
         let h = hash(token);
-        type Row = (Uuid, String, String, String, Option<OffsetDateTime>, Option<String>, Option<OffsetDateTime>, Option<String>);
+        type Row = (Uuid, String, String, String, Option<OffsetDateTime>, Option<String>, Option<OffsetDateTime>, Option<String>, Vec<String>);
         let row: Option<Row> = sqlx::query_as(
-            "SELECT m.account_id, m.name, m.role, s.csrf, m.muted_until, m.mute_reason, m.banned_until, m.ban_reason
+            "SELECT m.account_id, m.name, m.role, s.csrf, m.muted_until, m.mute_reason, m.banned_until, m.ban_reason, m.badges
              FROM sessions s JOIN members m ON m.account_id = s.account_id
              WHERE s.token_hash = $1 AND s.expires_at > now()",
         )
         .bind(&h)
         .fetch_optional(&app.db)
         .await?;
-        let Some((account_id, name, role, csrf, muted_until, mute_reason, banned_until, ban_reason)) = row else {
+        let Some((account_id, name, role, csrf, muted_until, mute_reason, banned_until, ban_reason, badges)) = row else {
             return Err(Error::SignedOut);
         };
         // Every write proves it comes from our own pages: a cookie alone is
@@ -170,6 +171,7 @@ impl FromRequestParts<Shared> for Viewer {
             account_id,
             name,
             role: Role::parse(&role).unwrap_or(Role::Member),
+            badges,
             csrf,
             muted_until,
             mute_reason,
@@ -243,15 +245,24 @@ pub async fn exchange(
         return Err(Error::Bad("bad_ticket"));
     }
     let name = text::name(&t.name);
+    let badges = ticket::clean_badges(&t.badges);
+    // The role is the Raye account's: written at every sign-in, so a change
+    // made on the account site takes effect at the next one. Only a ticket
+    // from an account server without roles falls back on RAYE_COMMUNITY_STAFF;
+    // a role this server does not know counts as member.
+    let from_account = t.role.as_deref().map(|r| Role::parse(r).unwrap_or(Role::Member).as_str());
     let staff = app.config.staff.contains(&t.sub);
     sqlx::query(
-        "INSERT INTO members (account_id, name, role) VALUES ($1, $2, CASE WHEN $3 THEN 'staff' ELSE 'member' END)
-         ON CONFLICT (account_id) DO UPDATE SET name = EXCLUDED.name, last_seen_at = now(),
-             role = CASE WHEN $3 THEN 'staff' ELSE members.role END",
+        "INSERT INTO members (account_id, name, role, badges)
+              VALUES ($1, $2, coalesce($4, CASE WHEN $3 THEN 'staff' ELSE 'member' END), $5)
+         ON CONFLICT (account_id) DO UPDATE SET name = EXCLUDED.name, last_seen_at = now(), badges = EXCLUDED.badges,
+             role = coalesce($4, CASE WHEN $3 THEN 'staff' ELSE members.role END)",
     )
     .bind(t.sub)
     .bind(&name)
     .bind(staff)
+    .bind(from_account)
+    .bind(&badges)
     .execute(&app.db)
     .await?;
     let token = random_token();
@@ -291,6 +302,7 @@ pub fn me_json(v: &Viewer) -> Value {
         "id": v.account_id,
         "name": v.name,
         "role": v.role.as_str(),
+        "badges": v.badges,
         "csrf": v.csrf,
         "muted_until": v.muted_until.filter(|t| *t > now).map(rfc3339),
         "mute_reason": v.muted_until.filter(|t| *t > now).and(v.mute_reason.clone()),

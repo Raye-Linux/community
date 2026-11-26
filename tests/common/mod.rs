@@ -134,8 +134,13 @@ impl App {
     }
 
     pub async fn sign_in_as(&self, id: Uuid, name: &str) -> User {
+        self.sign_in_with(id, name, |_| {}).await
+    }
+
+    /// A sign-in whose ticket `edit` changes (a role, badges...).
+    pub async fn sign_in_with(&self, id: Uuid, name: &str, edit: impl FnOnce(&mut Value)) -> User {
         let (sc, state) = self.start().await;
-        let (s, h, body) = self.exchange(&sc, &ticket_with(id, name, &state, |_| {})).await;
+        let (s, h, body) = self.exchange(&sc, &ticket_with(id, name, &state, edit)).await;
         assert_eq!(s, StatusCode::OK, "{body}");
         let cookie = cookie_of(&h, "raye_community").unwrap();
         let mut u = User { id, cookie, csrf: String::new() };

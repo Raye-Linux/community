@@ -56,8 +56,6 @@
     ban: ["Ban", "Bannir"],
     unban: ["Unban", "Lever le bannissement"],
     forever: ["for good", "définitivement"],
-    makeMod: ["Make moderator", "Nommer modérateur"],
-    makeMember: ["Make member", "Remettre membre"],
     reasonShown: ["Reason (the person sees it)", "Raison (la personne la voit)"],
     done: ["Done.", "C'est fait."],
     reports: ["Reports", "Signalements"],
@@ -70,6 +68,12 @@
     error: ["Something went wrong. Try again.", "Une erreur est survenue. Réessayez."],
     forbidden: ["You can't do that.", "Vous ne pouvez pas faire ça."],
     roles: { member: ["Member", "Membre"], moderator: ["Moderator", "Modérateur"], staff: ["Raye Team", "Raye Team"] },
+    // The badges of the Raye account; an id not listed here is not shown.
+    badges: {
+      "og-tester": ["OG Tester", "Testeur de la première heure"], "beta-tester": ["Beta tester", "Testeur bêta"],
+      translator: ["Translator", "Traducteur"], developer: ["Developer", "Développeur"], moderator: ["Moderator", "Modérateur"],
+      designer: ["Designer", "Designer"], "raye-team": ["Raye Team", "Équipe Raye"],
+    },
   };
   const t = (k, vars) => {
     let s = (T[k] || [k, k])[FR ? 1 : 0];
@@ -77,6 +81,7 @@
     return s;
   };
   const roleName = (r) => (T.roles[r] || [r, r])[FR ? 1 : 0];
+  const badgeNodes = (list) => (list || []).filter((b) => T.badges[b]).map((b) => el("span", { class: "badge " + b }, T.badges[b][FR ? 1 : 0]));
   const when = (iso) => new Date(iso).toLocaleString(FR ? "fr-CA" : "en-CA", { dateStyle: "medium", timeStyle: "short" });
   const day = (iso) => new Date(iso).toLocaleDateString(FR ? "fr-CA" : "en-CA", { dateStyle: "long" });
   const RANK = { member: 0, moderator: 1, staff: 2 };
@@ -335,6 +340,7 @@
       el("div", { class: "meta" },
         el("button", { class: "author", on: { click: () => userCard(m.author.id) } }, m.author.name),
         m.author.role !== "member" ? el("span", { class: "role " + m.author.role }, roleName(m.author.role)) : null,
+        ...badgeNodes(m.author.badges),
         el("time", { datetime: m.created_at }, when(m.created_at))),
       el("p", { class: "body" }, m.body),
       actions.length ? el("div", { class: "actions" }, actions) : null);
@@ -467,6 +473,7 @@
     try { u = await api("GET", "/api/users/" + id); } catch (e) { return flash(errorText(e), true); }
     const out = el("p", { class: "sub" });
     const kids = [el("h2", {}, u.name),
+      (u.badges || []).length ? el("p", { class: "badges" }, ...badgeNodes(u.badges)) : null,
       el("p", { class: "sub" }, roleName(u.role) + " · " + t("memberSince", { d: day(u.member_since) }) + (u.online !== undefined ? " · " + (u.online ? t("online") : t("offline")) : ""))];
     const fr = el("div", { class: "row" });
     const friendAct = async (fn) => { try { await fn(); out.textContent = t("done"); } catch (e) { out.textContent = errorText(e); } refreshFriends(); };
@@ -487,12 +494,7 @@
         row(t("ban"), [["1 d", 1440], ["7 d", 10080]].map(([l, m]) => el("button", { class: "danger", on: { click: mod("ban", { minutes: m }) } }, l))
           .concat(S.me.role === "staff" ? [el("button", { class: "danger", on: { click: mod("ban", {}) } }, t("forever"))] : [])
           .concat([el("button", { class: "quiet", on: { click: mod("unban") } }, t("unban"))])));
-      if (S.me.role === "staff") {
-        const next = u.role === "moderator" ? "member" : "moderator";
-        kids.push(el("div", { class: "row" }, el("button", { class: "secondary", on: { click: async () => {
-          try { await api("POST", "/api/staff/users/" + u.id + "/role", { role: next }); out.textContent = t("done"); } catch (e) { out.textContent = errorText(e); }
-        } } }, next === "moderator" ? t("makeMod") : t("makeMember"))));
-      }
+      // Roles are given on the Raye account site, not here.
     }
     kids.push(out);
     dialog(...kids);

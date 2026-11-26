@@ -19,7 +19,8 @@ pub struct Config {
     /// Behind nginx, the client address is X-Real-IP. Off by default:
     /// trusting the header without a proxy lets anyone pick an address.
     pub trust_proxy: bool,
-    /// Accounts made staff at sign-in. This only ever raises a role.
+    /// Accounts made staff at sign-in, only when the ticket carries no role
+    /// (an account server older than roles). The account's role wins.
     pub staff: Vec<Uuid>,
 }
 

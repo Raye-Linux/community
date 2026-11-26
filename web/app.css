@@ -135,3 +135,6 @@ dialog .close { margin-top: 18px; display: flex; justify-content: flex-end; }
 }
 .notice.pad { padding: 0 10px; }
 .full { width: 100%; }
+.badge { font-size: 11px; padding: 0 6px; border-radius: 999px; background: rgba(178, 140, 255, 0.14); color: var(--link); white-space: nowrap; }
+p.badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+@media (forced-colors: active) { .badge { border: 1px solid CanvasText; } }

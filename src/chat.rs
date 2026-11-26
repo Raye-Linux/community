@@ -11,16 +11,16 @@ use crate::auth::{rfc3339, Member, Role};
 use crate::error::{Error, Result};
 use crate::{ratelimit, text, Shared};
 
-type MsgRow = (i64, i64, Uuid, String, String, String, OffsetDateTime);
+type MsgRow = (i64, i64, Uuid, String, String, String, OffsetDateTime, Vec<String>);
 
-const MSG_SELECT: &str = "SELECT m.id, m.channel_id, m.author_id, a.name, a.role, m.body, m.created_at
+const MSG_SELECT: &str = "SELECT m.id, m.channel_id, m.author_id, a.name, a.role, m.body, m.created_at, a.badges
     FROM messages m JOIN members a ON a.account_id = m.author_id";
 
 pub fn message_json(r: &MsgRow) -> Value {
     json!({
         "id": r.0,
         "channel_id": r.1,
-        "author": {"id": r.2, "name": r.3, "role": r.4},
+        "author": {"id": r.2, "name": r.3, "role": r.4, "badges": r.7},
         "body": r.5,
         "created_at": rfc3339(r.6),
     })
@@ -145,7 +145,7 @@ pub async fn post_message(
             .bind(&body)
             .fetch_one(&app.db)
             .await?;
-    let m = message_json(&(id, channel, v.account_id, v.name.clone(), v.role.as_str().into(), body, created));
+    let m = message_json(&(id, channel, v.account_id, v.name.clone(), v.role.as_str().into(), body, created, v.badges.clone()));
     app.hub.everyone(json!({"type": "message", "message": m}));
     Ok(Json(m))
 }
@@ -226,23 +226,23 @@ pub async fn search_users(State(app): State<Shared>, Member(v): Member, Query(s)
         return Ok(Json(json!([])));
     }
     let pattern = format!("{}%", q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
-    let rows: Vec<(Uuid, String, String)> = sqlx::query_as(
-        "SELECT account_id, name, role FROM members WHERE lower(name) LIKE $1 ESCAPE '\\'
+    let rows: Vec<(Uuid, String, String, Vec<String>)> = sqlx::query_as(
+        "SELECT account_id, name, role, badges FROM members WHERE lower(name) LIKE $1 ESCAPE '\\'
          AND (banned_until IS NULL OR banned_until < now()) ORDER BY lower(name) LIMIT 20",
     )
     .bind(pattern)
     .fetch_all(&app.db)
     .await?;
-    Ok(Json(json!(rows.iter().map(|r| json!({"id": r.0, "name": r.1, "role": r.2})).collect::<Vec<_>>())))
+    Ok(Json(json!(rows.iter().map(|r| json!({"id": r.0, "name": r.1, "role": r.2, "badges": r.3})).collect::<Vec<_>>())))
 }
 
 /// `GET /api/users/{id}`
 pub async fn user(State(app): State<Shared>, Member(v): Member, Path(id): Path<Uuid>) -> Result<Json<Value>> {
-    let row: Option<(String, String, OffsetDateTime)> =
-        sqlx::query_as("SELECT name, role, created_at FROM members WHERE account_id = $1").bind(id).fetch_optional(&app.db).await?;
-    let Some((name, role, since)) = row else { return Err(Error::NotFound) };
+    let row: Option<(String, String, OffsetDateTime, Vec<String>)> =
+        sqlx::query_as("SELECT name, role, created_at, badges FROM members WHERE account_id = $1").bind(id).fetch_optional(&app.db).await?;
+    let Some((name, role, since, badges)) = row else { return Err(Error::NotFound) };
     let relation = crate::friends::relation(&app, v.account_id, id).await?;
-    let mut j = json!({"id": id, "name": name, "role": role, "member_since": rfc3339(since), "friend": relation});
+    let mut j = json!({"id": id, "name": name, "role": role, "badges": badges, "member_since": rfc3339(since), "friend": relation});
     if relation == "friends" {
         j["online"] = json!(app.hub.online(&id));
     }

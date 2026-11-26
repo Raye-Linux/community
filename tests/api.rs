@@ -215,7 +215,8 @@ async fn moderation_delete_report_mute_ban_and_the_log() {
     let on = |u: &User| format!("/api/mod/users/{}/ban", u.id);
     assert_eq!(app.req(&modr, Method::POST, &on(&other_mod), Some(json!({"minutes": 5}))).await.0, StatusCode::FORBIDDEN);
     assert_eq!(app.req(&modr, Method::POST, &on(&modr), Some(json!({"minutes": 5}))).await.0, StatusCode::BAD_REQUEST);
-    assert_eq!(app.req(&modr, Method::POST, &format!("/api/staff/users/{}/role", ana.id), Some(json!({"role": "moderator"}))).await.0, StatusCode::FORBIDDEN);
+    // (no role route at all: roles come from the Raye account)
+    assert_eq!(app.req(&modr, Method::POST, &format!("/api/staff/users/{}/role", ana.id), Some(json!({"role": "moderator"}))).await.0, StatusCode::NOT_FOUND);
 
     let (_, log) = app.req(&modr, Method::GET, "/api/mod/log", None).await;
     let actions: Vec<&str> = log.as_array().unwrap().iter().map(|l| l["action"].as_str().unwrap()).collect();
@@ -231,9 +232,13 @@ async fn staff_bans_for_good_and_sets_roles_but_never_makes_staff() {
     let Some(app) = app_with(vec![staff_id]).await else { return };
     let s = app.sign_in_as(staff_id, "Owner").await;
     let ana = app.sign_in("Ana").await;
+    // Roles are not set here any more: they come from the Raye account.
     let role = format!("/api/staff/users/{}/role", ana.id);
-    assert_eq!(app.req(&s, Method::POST, &role, Some(json!({"role": "staff"}))).await.0, StatusCode::BAD_REQUEST);
-    assert_eq!(app.req(&s, Method::POST, &role, Some(json!({"role": "moderator"}))).await.0, StatusCode::OK);
+    for r in ["staff", "moderator"] {
+        let (st, _) = app.req(&s, Method::POST, &role, Some(json!({"role": r}))).await;
+        assert!(st == StatusCode::NOT_FOUND || st == StatusCode::METHOD_NOT_ALLOWED, "{st}");
+    }
+    app.set_role(&ana, "moderator").await;
     let (_, me) = app.req(&ana, Method::GET, "/api/me", None).await;
     assert_eq!(me["role"], "moderator");
     // A moderator cannot touch staff, nor delete what staff or another
@@ -311,4 +316,53 @@ fn the_script_never_turns_data_into_markup() {
         assert!(!js.contains(sink), "app.js uses {sink}");
     }
     assert!(js.contains("textContent"));
+}
+
+#[tokio::test]
+async fn the_role_and_the_badges_come_from_the_raye_account() {
+    // Configured as staff here, but the account says member: the account wins.
+    let id = Uuid::new_v4();
+    let Some(app) = app_with(vec![id]).await else { return };
+    let u = app.sign_in_with(id, "Ana", |p| {
+        p["role"] = json!("member");
+        p["badges"] = json!(["og-tester", "beta-tester", "<b>bad</b>", "og-tester"]);
+    })
+    .await;
+    let (_, me) = app.req(&u, Method::GET, "/api/me", None).await;
+    assert_eq!(me["role"], "member", "the account decides, not RAYE_COMMUNITY_STAFF");
+    assert_eq!(me["badges"], json!(["og-tester", "beta-tester"]));
+
+    // Made a moderator on the account site: a moderator at the next sign-in.
+    let u = app.sign_in_with(id, "Ana", |p| {
+        p["role"] = json!("moderator");
+        p["badges"] = json!(["developer"]);
+    })
+    .await;
+    let (_, me) = app.req(&u, Method::GET, "/api/me", None).await;
+    assert_eq!(me["role"], "moderator");
+    assert_eq!(me["badges"], json!(["developer"]), "badges taken away on the account are gone here too");
+
+    // The badges are next to the name, in messages and on the person.
+    let path = format!("/api/channels/{}/messages", app.channel("general").await);
+    let (st, m) = app.req(&u, Method::POST, &path, Some(json!({"body": "hello"}))).await;
+    assert_eq!(st, StatusCode::OK, "{m}");
+    assert_eq!(m["author"]["badges"], json!(["developer"]));
+    let (_, page) = app.req(&u, Method::GET, &path, None).await;
+    assert_eq!(page["messages"][0]["author"]["badges"], json!(["developer"]));
+    let other = app.sign_in("Bob").await;
+    let (_, person) = app.req(&other, Method::GET, &format!("/api/users/{id}"), None).await;
+    assert_eq!(person["badges"], json!(["developer"]));
+    assert_eq!(person["role"], "moderator");
+    let (_, found) = app.req(&other, Method::GET, "/api/users?q=an", None).await;
+    assert_eq!(found[0]["badges"], json!(["developer"]));
+
+    // Demoted on the account: demoted here at the next sign-in; an unknown role is ignored.
+    let u = app.sign_in_with(id, "Ana", |p| p["role"] = json!("king")).await;
+    let (_, me) = app.req(&u, Method::GET, "/api/me", None).await;
+    assert_eq!(me["role"], "member", "a role this server does not know is member, never the configuration's staff");
+    // Only a ticket from an account server older than roles falls back on RAYE_COMMUNITY_STAFF.
+    let u = app.sign_in_as(id, "Ana").await;
+    let (_, me) = app.req(&u, Method::GET, "/api/me", None).await;
+    assert_eq!(me["role"], "staff");
+    app.drop_db().await;
 }

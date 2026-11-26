@@ -87,7 +87,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/mod/users/{id}/unmute", post(moderation::unmute))
         .route("/api/mod/users/{id}/ban", post(moderation::ban))
         .route("/api/mod/users/{id}/unban", post(moderation::unban))
-        .route("/api/staff/users/{id}/role", post(moderation::set_role))
+        // No role route: roles come from the Raye account, in the sign-in ticket.
         .route("/api/mod/reports", get(moderation::reports))
         .route("/api/mod/reports/{id}", post(moderation::handle_report))
         .route("/api/mod/log", get(moderation::mod_log))

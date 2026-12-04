@@ -162,11 +162,17 @@
   // address at once, then posted.
   async function callback() {
     const ticket = new URLSearchParams(location.hash.slice(1)).get("ticket");
+    const matrix = sessionStorage.getItem("raye_matrix_signin") === "1";
+    sessionStorage.removeItem("raye_matrix_signin");
     history.replaceState(null, "", "/");
     show(card(t("title"), t("signingIn")));
     if (!ticket) return signedOut();
     try {
       await api("POST", "/api/auth/ticket", { ticket });
+      if (matrix) {
+        location.replace("/matrix-sign-in?complete");
+        return;
+      }
       start();
     } catch (e) {
       show(card(t("title"), t("signinFailed"), [el("button", { on: { click: () => { location.href = "/auth/start"; } } }, t("retry"))]));

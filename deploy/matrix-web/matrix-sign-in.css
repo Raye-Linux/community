@@ -1,0 +1,5 @@
+body { display: grid; place-items: center; padding: 20px; }
+main { width: min(100%, 420px); padding: 32px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+h1 { margin: 12px 0; }
+p { color: var(--muted); }
+main a { display: block; margin-top: 16px; }

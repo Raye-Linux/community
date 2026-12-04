@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Run against a disposable PostgreSQL database and the supplied Tuwunel deb."""
+
+import argparse
+import base64
+import contextlib
+import http.cookiejar
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import uuid
+
+COMMUNITY = "http://127.0.0.1:18790"
+MATRIX = "http://127.0.0.1:18008"
+
+
+def b64(data):
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def keypair(path):
+    subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", path], check=True)
+    private = subprocess.check_output(["openssl", "pkey", "-in", path, "-outform", "DER"])
+    public = subprocess.check_output(["openssl", "pkey", "-in", path, "-pubout"])
+    return b64(private[-32:]), public.decode()
+
+
+def sign(key, scratch, message):
+    scratch.write_bytes(message.encode())
+    return b64(subprocess.check_output(
+        ["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", key, "-in", scratch]
+    ))
+
+
+def request(client, url, data=None, headers=None, method=None):
+    body = None if data is None else json.dumps(data).encode()
+    headers = {"Content-Type": "application/json", **(headers or {})}
+    try:
+        return client.open(urllib.request.Request(url, body, headers, method=method), timeout=2)
+    except urllib.error.HTTPError as error:
+        return error
+
+
+def wait_for(client, url, process):
+    for _ in range(100):
+        if process.poll() is not None:
+            raise RuntimeError(f"Process exited while starting {url}")
+        try:
+            with request(client, url) as result:
+                if result.status == 200:
+                    return
+        except (OSError, urllib.error.URLError):
+            pass
+        time.sleep(0.2)
+    raise RuntimeError(f"Timed out waiting for {url}")
+
+
+def exercise(client, cookies, ticket_key, matrix_key, scratch):
+    # The account endpoint is a stub. Only the redirect cookie is needed.
+    with request(client, COMMUNITY + "/auth/start") as response:
+        assert response.status == 303, response.status
+    state = next(c.value for c in cookies if c.name == "raye_community_state")
+    now = int(time.time())
+    claims = dict(aud="raye-community", sub=str(uuid.uuid4()), name="Matrix Integration",
+                  iat=now, exp=now + 120, nonce=uuid.uuid4().hex, state=state)
+    body = b64(json.dumps(claims).encode())
+    signature = sign(ticket_key, scratch, "raye-community-ticket-v1." + body)
+    with request(client, COMMUNITY + "/api/auth/ticket",
+                 {"ticket": f"rc1.{body}.{signature}"}) as response:
+        assert response.status == 200, response.status
+    with request(client, COMMUNITY + "/api/me") as response:
+        csrf = json.load(response)["csrf"]
+    with request(client, COMMUNITY + "/api/matrix/token", {},
+                 {"x-raye-csrf": csrf}) as response:
+        assert response.status == 200, response.status
+        grant = json.load(response)
+
+    def login(token):
+        return request(client, MATRIX + "/_matrix/client/v3/login",
+                       {"type": "org.matrix.login.jwt", "token": token})
+
+    with login(grant["token"]) as response:
+        assert response.status == 200, response.status
+        assert json.load(response)["user_id"] == f"@{grant['localpart']}:matrix.test"
+
+    head, body, signature = grant["token"].split(".")
+    claims = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+    claims["aud"] = "wrong-audience"
+    wrong_aud = head + "." + b64(json.dumps(claims).encode())
+    wrong_aud += "." + sign(matrix_key, scratch, wrong_aud)
+    wrong_signature = head + "." + body + "." + b64(bytes(64))
+    for token in (wrong_aud, wrong_signature):
+        with login(token) as response:
+            assert response.status == 403, response.status
+    print("Route token accepted. Wrong audience and wrong signature refused.")
+
+
+class KeepRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("deb", type=Path)
+    args = parser.parse_args()
+    database = os.environ["RAYE_COMMUNITY_TEST_DB"]
+    cookies = http.cookiejar.CookieJar()
+    client = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(cookies), KeepRedirect()
+    )
+
+    with tempfile.TemporaryDirectory(prefix=".matrix-test-", dir=Path.cwd()) as directory:
+        work = Path(directory)
+        subprocess.run(["dpkg-deb", "-x", args.deb, work], check=True)
+        matrix_key, ticket_key = work / "matrix.pem", work / "ticket.pem"
+        seed, public = keypair(matrix_key)
+        _, ticket_public = keypair(ticket_key)
+        cfg = work / "tuwunel.toml"
+        cfg.write_text(f"""[global]
+server_name = "matrix.test"
+database_path = {json.dumps(str(work / "db"))}
+address = ["127.0.0.1"]
+port = 18008
+[global.federation]
+enable = false
+[global.registration]
+enable = false
+[global.authentication.login]
+with_password = false
+via_token = false
+via_existing_session = false
+[global.jwt]
+enable = true
+key = {json.dumps(public)}
+format = "EDDSA"
+algorithm = "EdDSA"
+audience = ["raye-matrix"]
+issuer = ["raye-community"]
+require_exp = true
+""")
+        env = dict(os.environ, RAYE_COMMUNITY_MATRIX_SEED=seed,
+                   RAYE_COMMUNITY_TICKET_PUBKEY=b64(base64.b64decode(
+                       ticket_public.splitlines()[1])[-32:]),
+                   RAYE_COMMUNITY_DATABASE_URL=database,
+                   RAYE_COMMUNITY_LISTEN="127.0.0.1:18790",
+                   RAYE_COMMUNITY_BASE_URL=COMMUNITY, RAYE_COMMUNITY_ACCOUNT_URL=COMMUNITY)
+
+        def start(command, log_name, process_env):
+            log_path = work / log_name
+            with log_path.open("w") as log:
+                process = subprocess.Popen(command, stdout=log, stderr=log, env=process_env)
+
+            def stop():
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
+            stack.callback(stop)
+            return process
+
+        with contextlib.ExitStack() as stack:
+            try:
+                matrix = start([work / "usr/sbin/tuwunel"], "tuwunel.log",
+                               dict(os.environ, TUWUNEL_CONFIG=str(cfg)))
+                community = start([args.binary.resolve()], "community.log", env)
+                wait_for(client, MATRIX + "/_matrix/client/versions", matrix)
+                wait_for(client, COMMUNITY + "/healthz", community)
+                exercise(client, cookies, ticket_key, matrix_key, work / "message")
+            except Exception:
+                for path in work.glob("*.log"):
+                    print(path.name, path.read_text()[-6000:])
+                raise
+
+
+if __name__ == "__main__":
+    main()

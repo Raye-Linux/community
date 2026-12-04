@@ -3,15 +3,16 @@ Section: net
 Priority: optional
 Maintainer: techoraye <190692880+techoraye@users.noreply.github.com>
 Build-Depends: debhelper-compat (= 13),
-               qml-qt6, qt6-declarative-dev-tools, qml6-module-qttest,
+               cmake, qt6-base-dev, qt6-declarative-dev, qt6-webengine-dev,
+               qt6-declarative-dev-tools, qml6-module-qttest,
                qml6-module-qtquick, desktop-file-utils
 Standards-Version: 4.7.0
 Rules-Requires-Root: no
 Homepage: https://rayelinux.com
 
 Package: raye-community
-Architecture: all
-Depends: qml-qt6, qml6-module-qtquick, qml6-module-qtquick-controls,
+Architecture: any
+Depends: ${shlibs:Depends}, qml6-module-qtquick, qml6-module-qtquick-controls,
          qml6-module-qtquick-layouts, qml6-module-qtquick-window,
          qml6-module-qtwebengine, ${misc:Depends}
 Description: Raye Community, the chat of Raye Linux

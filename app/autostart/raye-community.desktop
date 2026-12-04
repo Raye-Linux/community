@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Raye Community
+Exec=raye-community-window --background
+Icon=raye-community
+Terminal=false

@@ -14,11 +14,28 @@
  import { usePreviousValue } from '../../hooks/usePreviousValue';
  import { useMatrixClient } from '../../hooks/useMatrixClient';
 -import { getInboxInvitesPath, getInboxNotificationsPath } from '../pathUtils';
-+import { getInboxInvitesPath, getHomeRoomPath } from '../pathUtils';
++import { getInboxInvitesPath } from '../pathUtils';
  import {
    getMemberDisplayName,
    getNotificationType,
-@@ -146,22 +146,26 @@
+@@ -23,6 +23,7 @@
+ } from '../../utils/room';
+ import { NotificationType, UnreadInfo } from '../../../types/matrix/room';
+ import { getMxIdLocalPart, mxcUrlToHttp } from '../../utils/matrix';
++import { useRoomNavigate } from '../../hooks/useRoomNavigate';
+ import { useSelectedRoom } from '../../hooks/router/useSelectedRoom';
+ import { useInboxNotificationsSelected } from '../../hooks/router/useInbox';
+ import { useMediaAuthentication } from '../../hooks/useMediaAuthentication';
+@@ -137,7 +138,7 @@
+   const [showNotifications] = useSetting(settingsAtom, 'showNotifications');
+   const [notificationSound] = useSetting(settingsAtom, 'isNotificationSounds');
+
+-  const navigate = useNavigate();
++  const { navigateRoom } = useRoomNavigate();
+   const notificationSelected = useInboxNotificationsSelected();
+   const selectedRoomId = useSelectedRoom();
+
+@@ -146,22 +147,26 @@
        roomName,
        roomAvatar,
        username,
@@ -40,14 +57,23 @@
 +        body: `${username}: ${excerpt}`,
          silent: true,
        });
- 
+
        noti.onclick = () => {
 -        if (!window.closed) navigate(getInboxNotificationsPath());
-+        if (!window.closed) navigate(getHomeRoomPath(roomId, eventId));
++        if (!window.closed) navigateRoom(roomId, eventId);
          noti.close();
          notifRef.current = undefined;
        };
-@@ -223,6 +227,10 @@
+@@ -169,7 +174,7 @@
+       notifRef.current?.close();
+       notifRef.current = noti;
+     },
+-    [navigate]
++    [navigateRoom]
+   );
+
+   const playSound = useCallback(() => {
+@@ -223,6 +228,10 @@
            username: getMemberDisplayName(room, sender) ?? getMxIdLocalPart(sender) ?? sender,
            roomId: room.roomId,
            eventId,
@@ -57,7 +83,7 @@
 +          })(),
          });
        }
- 
+
 --- a/src/app/pages/client/WelcomePage.tsx
 +++ b/src/app/pages/client/WelcomePage.tsx
 @@ -1,7 +1,7 @@
@@ -66,7 +92,7 @@
  import { Page, PageHero, PageHeroSection } from '../../components/page';
 -import CinnySVG from '../../../../public/res/svg/cinny.svg';
 +import RayeLogo from '../../../../public/raye-logo.png';
- 
+
  export function WelcomePage() {
    return (
 @@ -14,11 +14,11 @@

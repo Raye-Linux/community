@@ -61,7 +61,7 @@ def wait_for(client, url, process):
 
 
 def exercise(client, cookies, ticket_key, matrix_key, scratch):
-    # The account endpoint is a stub. Only the redirect cookie is needed.
+    # Keep the redirect so only the state cookie is needed.
     with request(client, COMMUNITY + "/auth/start") as response:
         assert response.status == 303, response.status
     state = next(c.value for c in cookies if c.name == "raye_community_state")
@@ -88,7 +88,7 @@ def exercise(client, cookies, ticket_key, matrix_key, scratch):
         assert response.status == 200, response.status
         assert json.load(response)["user_id"] == f"@{grant['localpart']}:matrix.test"
 
-    head, body, signature = grant["token"].split(".")
+    head, body, _ = grant["token"].split(".")
     claims = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
     claims["aud"] = "wrong-audience"
     wrong_aud = head + "." + b64(json.dumps(claims).encode())
@@ -103,6 +103,32 @@ def exercise(client, cookies, ticket_key, matrix_key, scratch):
 class KeepRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
+
+
+def matrix_config(work, public):
+    return f"""[global]
+server_name = "matrix.test"
+database_path = {json.dumps(str(work / "db"))}
+address = ["127.0.0.1"]
+port = 18008
+[global.federation]
+enable = false
+[global.registration]
+enable = false
+grant_admin_to_first_user = false
+[global.authentication.login]
+with_password = false
+via_token = false
+via_existing_session = false
+[global.jwt]
+enable = true
+key = {json.dumps(public)}
+format = "EDDSA"
+algorithm = "EdDSA"
+audience = ["raye-matrix"]
+issuer = ["raye-community"]
+require_exp = true
+"""
 
 
 def main():
@@ -123,28 +149,7 @@ def main():
         seed, public = keypair(matrix_key)
         _, ticket_public = keypair(ticket_key)
         cfg = work / "tuwunel.toml"
-        cfg.write_text(f"""[global]
-server_name = "matrix.test"
-database_path = {json.dumps(str(work / "db"))}
-address = ["127.0.0.1"]
-port = 18008
-[global.federation]
-enable = false
-[global.registration]
-enable = false
-[global.authentication.login]
-with_password = false
-via_token = false
-via_existing_session = false
-[global.jwt]
-enable = true
-key = {json.dumps(public)}
-format = "EDDSA"
-algorithm = "EdDSA"
-audience = ["raye-matrix"]
-issuer = ["raye-community"]
-require_exp = true
-""")
+        cfg.write_text(matrix_config(work, public))
         env = dict(os.environ, RAYE_COMMUNITY_MATRIX_SEED=seed,
                    RAYE_COMMUNITY_TICKET_PUBKEY=b64(base64.b64decode(
                        ticket_public.splitlines()[1])[-32:]),

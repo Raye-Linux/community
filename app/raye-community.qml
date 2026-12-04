@@ -62,6 +62,9 @@ ApplicationWindow {
     // page, so the sign-in is saved and survives a restart.
     Component.onCompleted: {
         profile.offTheRecord = false;
+        const notifications = profile.queryPermission(win.home, WebEnginePermission.Notifications);
+        if (notifications.state === WebEnginePermission.Ask)
+            notifications.grant();
         view.url = win.home + "/cinny/";
     }
 

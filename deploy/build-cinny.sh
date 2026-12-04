@@ -21,11 +21,12 @@ git -C "$source" archive --output "$(realpath "$work")/source.tar" "$commit"
 tar -xf "$work/source.tar" -C "$work/source"
 (
     cd "$work/source"
+    git init -q
     git apply --check "$deploy/cinny-raye.patch"
     git apply "$deploy/cinny-raye.patch"
     sed -i "s@base: '/',@base: '/cinny/',@" build.config.ts
     cp "$deploy/../web/logo.png" public/raye-logo.png
-    HUSKY=0 npm ci
+    HUSKY=0 npm ci --cache "$PWD/.npm-cache"
     npm run build
     cp "$deploy"/matrix-web/* dist/
     cp public/raye-logo.png dist/

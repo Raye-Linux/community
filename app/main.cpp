@@ -7,7 +7,7 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QSystemTrayIcon>
-#include <QtWebEngineQuick/qtwebenginequickglobal.h>
+#include <qtwebenginequickglobal.h>
 
 namespace {
 constexpr auto service = "com.rayelinux.Community";

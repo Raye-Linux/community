@@ -58,6 +58,7 @@ pub async fn app_with(staff: Vec<Uuid>) -> Option<App> {
         account_url: ACCOUNT.into(),
         ticket_key: key().verifying_key(),
         trust_proxy: false,
+        matrix_key: None,
         staff,
     };
     let state = AppState::new(pool.clone(), config);

@@ -19,6 +19,7 @@ pub const AUDIENCE: &str = "raye-matrix";
 pub const ISSUER: &str = "raye-community";
 const LIFE_SECS: i64 = 120;
 const MAX_LEN: usize = 32;
+const PREFIX: &str = "raye-";
 
 /// The name's letters and digits in lowercase, `.`/`_`/`-` kept, the rest
 /// dropped; a name with nothing left gets one from the account id.
@@ -33,7 +34,7 @@ pub fn base_localpart(name: &str, account: Uuid) -> String {
     if s.len() < 2 {
         s = format!("u{}", &account.simple().to_string()[..8]);
     }
-    s
+    format!("{PREFIX}{s}")
 }
 
 pub fn jwt(key: &SigningKey, localpart: &str, now: i64) -> String {
@@ -96,10 +97,10 @@ mod tests {
     #[test]
     fn a_name_becomes_a_matrix_localpart() {
         let id = Uuid::nil();
-        assert_eq!(base_localpart("Techoraye", id), "techoraye");
-        assert_eq!(base_localpart("  Élise B. ", id), "liseb");
-        assert_eq!(base_localpart("!!", id), "u00000000");
-        assert_eq!(base_localpart(&"a".repeat(80), id).len(), MAX_LEN);
+        assert_eq!(base_localpart("Techoraye", id), "raye-techoraye");
+        assert_eq!(base_localpart("  Élise B. ", id), "raye-liseb");
+        assert_eq!(base_localpart("!!", id), "raye-u00000000");
+        assert_eq!(base_localpart(&"a".repeat(80), id).len(), MAX_LEN + PREFIX.len());
     }
 
     #[test]

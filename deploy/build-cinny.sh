@@ -2,7 +2,7 @@
 set -eu
 
 if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
-    echo "Usage: $0 NEW_OUTPUT_DIRECTORY [cinny-v4.12.8.tar.gz]" >&2
+    echo "Usage: $0 NEW_OUTPUT_DIRECTORY [CINNY_GIT_CHECKOUT]" >&2
     exit 2
 fi
 deploy=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -10,20 +10,26 @@ output=$1
 work=$(mktemp -d ./cinny-build.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
 trap 'exit 1' HUP INT TERM
-archive=$work/cinny.tar.gz
-if [ "$#" -eq 2 ]; then
-    cp -- "$2" "$archive"
-else
-    curl --fail --silent --show-error --location \
-        https://github.com/cinnyapp/cinny/releases/download/v4.12.8/cinny-v4.12.8.tar.gz \
-        --output "$archive"
+source=${2:-$work/upstream}
+commit=1e6412ed5b639607a8c7485f7d0b447f073fa09c
+if [ "$#" -eq 1 ]; then
+    git clone --depth 1 --branch v4.12.8 https://github.com/cinnyapp/cinny.git "$source"
 fi
-printf '%s  %s\n' 70784a4d52b83183b30e79d5cf40cf8c7ce973bf4181cacfa361d8633bb619b5 "$archive" |
-    sha256sum --check -
-tar -xf "$archive" -C "$work"
-test -f "$work/dist/index.html"
-cp "$deploy"/matrix-web/* "$work/dist/"
-cp "$deploy/../web/logo.png" "$work/dist/raye-logo.png"
-python3 "$deploy/brand-cinny.py" "$work/dist"
+test "$(git -C "$source" rev-parse 'v4.12.8^{commit}')" = "$commit"
+mkdir "$work/source"
+git -C "$source" archive --output "$(realpath "$work")/source.tar" "$commit"
+tar -xf "$work/source.tar" -C "$work/source"
+(
+    cd "$work/source"
+    git apply --check "$deploy/cinny-raye.patch"
+    git apply "$deploy/cinny-raye.patch"
+    sed -i "s@base: '/',@base: '/cinny/',@" build.config.ts
+    cp "$deploy/../web/logo.png" public/raye-logo.png
+    HUSKY=0 npm ci
+    npm run build
+    cp "$deploy"/matrix-web/* dist/
+    cp public/raye-logo.png dist/
+    python3 "$deploy/brand-cinny.py" dist
+)
 mkdir -- "$output"
-cp -a "$work/dist/." "$output/"
+cp -a "$work/source/dist/." "$output/"

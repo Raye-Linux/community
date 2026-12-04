@@ -1,0 +1,86 @@
+--- a/src/app/pages/client/ClientNonUIFeatures.tsx
++++ b/src/app/pages/client/ClientNonUIFeatures.tsx
+@@ -3,7 +3,7 @@
+ import { useNavigate } from 'react-router-dom';
+ import { RoomEvent, RoomEventHandlerMap } from 'matrix-js-sdk';
+ import { roomToUnreadAtom, unreadEqual, unreadInfoToUnread } from '../../state/room/roomToUnread';
+-import LogoSVG from '../../../../public/res/svg/cinny.svg';
++import LogoSVG from '../../../../public/raye-logo.png';
+ import LogoUnreadSVG from '../../../../public/res/svg/cinny-unread.svg';
+ import LogoHighlightSVG from '../../../../public/res/svg/cinny-highlight.svg';
+ import NotificationSound from '../../../../public/sound/notification.ogg';
+@@ -14,7 +14,7 @@
+ import { allInvitesAtom } from '../../state/room-list/inviteList';
+ import { usePreviousValue } from '../../hooks/usePreviousValue';
+ import { useMatrixClient } from '../../hooks/useMatrixClient';
+-import { getInboxInvitesPath, getInboxNotificationsPath } from '../pathUtils';
++import { getInboxInvitesPath, getHomeRoomPath } from '../pathUtils';
+ import {
+   getMemberDisplayName,
+   getNotificationType,
+@@ -146,22 +146,26 @@
+       roomName,
+       roomAvatar,
+       username,
++      roomId,
++      eventId,
++      excerpt,
+     }: {
+       roomName: string;
+       roomAvatar?: string;
+       username: string;
+       roomId: string;
+       eventId: string;
++      excerpt: string;
+     }) => {
+       const noti = new window.Notification(roomName, {
+         icon: roomAvatar,
+         badge: roomAvatar,
+-        body: `New inbox notification from ${username}`,
++        body: `${username}: ${excerpt}`,
+         silent: true,
+       });
+ 
+       noti.onclick = () => {
+-        if (!window.closed) navigate(getInboxNotificationsPath());
++        if (!window.closed) navigate(getHomeRoomPath(roomId, eventId));
+         noti.close();
+         notifRef.current = undefined;
+       };
+@@ -223,6 +227,10 @@
+           username: getMemberDisplayName(room, sender) ?? getMxIdLocalPart(sender) ?? sender,
+           roomId: room.roomId,
+           eventId,
++          excerpt: (() => {
++            const body = mEvent.getContent().body;
++            return typeof body === 'string' ? body.replace(/\s+/g, ' ').slice(0, 140) : 'New message';
++          })(),
+         });
+       }
+ 
+--- a/src/app/pages/client/WelcomePage.tsx
++++ b/src/app/pages/client/WelcomePage.tsx
+@@ -1,7 +1,7 @@
+ import React from 'react';
+ import { Box, Button, Icon, Icons, Text, config, toRem } from 'folds';
+ import { Page, PageHero, PageHeroSection } from '../../components/page';
+-import CinnySVG from '../../../../public/res/svg/cinny.svg';
++import RayeLogo from '../../../../public/raye-logo.png';
+ 
+ export function WelcomePage() {
+   return (
+@@ -14,11 +14,11 @@
+       >
+         <PageHeroSection>
+           <PageHero
+-            icon={<img width="70" height="70" src={CinnySVG} alt="Cinny Logo" />}
+-            title="Welcome to Cinny"
++            icon={<img width="70" height="70" src={RayeLogo} alt="Raye Community" />}
++            title="Raye Community"
+             subTitle={
+               <span>
+-                Yet another matrix client.{' '}
++                Powered by Cinny.{' '}
+                 <a
+                   href="https://github.com/cinnyapp/cinny/releases"
+                   target="_blank"

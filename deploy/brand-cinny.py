@@ -23,8 +23,8 @@ config.write_text(json.dumps({
 index = dist / "index.html"
 html = re.sub(r'(<title>|content=")Cinny(?=</title>|")', r'\1Raye Community', index.read_text())
 html = re.sub(r'<link\b[^>]*\brel="(?:shortcut icon|apple-touch-icon)"[^>]*>', '', html)
-html = html.replace("</head>", """<link rel="icon" href="/raye-logo.png">
-    <script src="/matrix-entry.js"></script>
+html = html.replace("</head>", """<link rel="icon" href="/cinny/raye-logo.png">
+    <script src="/cinny/matrix-entry.js"></script>
     </head>""")
 index.write_text(html)
 
@@ -32,8 +32,8 @@ manifest = dist / "manifest.json"
 if manifest.exists():
     settings = json.loads(manifest.read_text())
     settings.update(name="Raye Community", short_name="Raye Community", start_url="/cinny/",
-                    scope="/", theme_color="#121116", background_color="#121116",
-                    icons=[{"src": "/raye-logo.png", "sizes": "any", "type": "image/png"}])
+                    scope="/cinny/", theme_color="#121116", background_color="#121116",
+                    icons=[{"src": "/cinny/raye-logo.png", "sizes": "any", "type": "image/png"}])
     manifest.write_text(json.dumps(settings, indent=2) + "\n")
 
 # These colors are from Cinny's v4.12.8 dark theme and Raye's web/app.css.

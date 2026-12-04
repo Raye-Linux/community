@@ -54,7 +54,8 @@ class Matrix:
         if alias == "announcements":
             levels["events_default"] = 75
         data = {"name": name, "room_alias_name": alias, "preset": "public_chat",
-                "visibility": "private", "power_level_content_override": levels}
+                "visibility": "private", "room_version": "11",
+                "power_level_content_override": levels}
         if space:
             data["creation_content"] = {"type": "m.space"}
         return self.call("POST", "/createRoom", data)["room_id"]

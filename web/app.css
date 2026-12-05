@@ -86,9 +86,10 @@ input:focus, textarea:focus, select:focus { outline: none; border-bottom-color: 
 .search { padding: 4px 8px; }
 .me { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); font-size: 14px; }
 .me .who { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.role { font-size: 11px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); }
+.role { font-size: 11px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
 .role.moderator { color: #9fd0ff; border-color: rgba(159, 208, 255, 0.4); }
 .role.staff { color: var(--link); border-color: rgba(178, 140, 255, 0.5); }
+.role.admin { color: #ffd166; border-color: rgba(255, 209, 102, 0.5); }
 
 .main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .head { display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-bottom: 1px solid var(--line); }
@@ -136,5 +137,5 @@ dialog .close { margin-top: 18px; display: flex; justify-content: flex-end; }
 .notice.pad { padding: 0 10px; }
 .full { width: 100%; }
 .badge { font-size: 11px; padding: 0 6px; border-radius: 999px; background: rgba(178, 140, 255, 0.14); color: var(--link); white-space: nowrap; }
-p.badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+p.badges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0 8px; }
 @media (forced-colors: active) { .badge { border: 1px solid CanvasText; } }

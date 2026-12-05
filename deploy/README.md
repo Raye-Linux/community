@@ -31,6 +31,8 @@ Nothing here is applied anywhere yet. What it takes:
    staff`), moderators from its admin panel, and Raye Community takes the
    role at each sign-in. `RAYE_COMMUNITY_STAFF` is only read for tickets of
    an account server older than roles; leave it empty once both are updated.
+   Display ordering and deduplication of roles and badges are documented in
+   `docs/roles.md`.
 7. **Backups.** Messages, reports and the moderation log live only in this
    database: add it to the nightly database dump.
 

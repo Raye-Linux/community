@@ -70,7 +70,8 @@ def matrix_login(client, jwt, localpart):
 
 
 def psql_args(database):
-    return ["psql", "-XAt", "-v", "ON_ERROR_STOP=1", "--dbname", database]
+    # -q keeps psql's command tags (UPDATE 1) out of the query output.
+    return ["psql", "-qXAt", "-v", "ON_ERROR_STOP=1", "--dbname", database]
 
 
 def sql(database, statement):
@@ -350,7 +351,14 @@ def main():
 
     for port in (18008, 18790):
         with socket.socket() as probe:
-            probe.bind(("127.0.0.1", port))
+            # Bind the way the servers do: without SO_REUSEADDR a port left in
+            # TIME-WAIT by the previous run reads as taken, and the bench
+            # refuses to start for a minute over nothing.
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                probe.bind(("127.0.0.1", port))
+            except OSError as error:
+                raise RuntimeError(f"Port {port} is in use, the bench needs it: {error}") from error
 
     with throwaway_database(admin_url) as database, tempfile.TemporaryDirectory(
         prefix=".matrix-rooms-test-", dir=Path.cwd()

@@ -18,6 +18,17 @@ class Matrix:
         self.domain = domain
         self.token = token
         self.client = urllib.request.build_opener(NoRedirect())
+        versions_path = "/_matrix/client/versions"
+        try:
+            with self.client.open(base.rstrip("/") + versions_path, timeout=20) as response:
+                versions = json.load(response).get("versions")
+            if not isinstance(versions, list) or not versions or not all(
+                    isinstance(version, str) and version for version in versions):
+                raise ValueError("missing or invalid versions list")
+        except (OSError, ValueError, AttributeError) as error:
+            raise RuntimeError(
+                f"{base} did not serve a Matrix client version at {versions_path}: {error}"
+            ) from error
         self.owner = self.call("GET", "/account/whoami")["user_id"]
 
     def call(self, method, path, data=None, missing=False):
@@ -115,11 +126,14 @@ def sync(matrix):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["provision", "sync"])
-    parser.add_argument("--homeserver", default="https://community.rayelinux.com")
+    parser.add_argument("--homeserver", required=True)
     parser.add_argument("--domain", default="rayelinux.com")
     args = parser.parse_args()
-    matrix = Matrix(args.homeserver, args.domain, os.environ["RAYE_MATRIX_ADMIN_TOKEN"])
-    (provision if args.command == "provision" else sync)(matrix)
+    try:
+        matrix = Matrix(args.homeserver, args.domain, os.environ["RAYE_MATRIX_ADMIN_TOKEN"])
+        (provision if args.command == "provision" else sync)(matrix)
+    except RuntimeError as error:
+        parser.exit(1, f"{error}\n")
 
 
 if __name__ == "__main__":

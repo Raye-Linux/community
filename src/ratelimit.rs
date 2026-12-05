@@ -17,6 +17,7 @@ pub const REPORT: Rule = Rule { burst: 5.0, per_sec: 1.0 / 120.0 };
 pub const FRIEND: Rule = Rule { burst: 10.0, per_sec: 1.0 / 60.0 };
 pub const SEARCH: Rule = Rule { burst: 20.0, per_sec: 1.0 };
 pub const MODERATE: Rule = Rule { burst: 30.0, per_sec: 1.0 / 2.0 };
+pub const MATRIX_TOKEN: Rule = Rule { burst: 10.0, per_sec: 1.0 / 6.0 };
 
 #[derive(Default)]
 pub struct Limits {

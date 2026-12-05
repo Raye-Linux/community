@@ -12,6 +12,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::auth::Member;
+use crate::ratelimit;
 use crate::error::{Error, Result};
 use crate::Shared;
 
@@ -84,6 +85,11 @@ pub async fn token(State(app): State<Shared>, Member(v): Member) -> Result<Json<
     let Some(key) = app.config.matrix_key.as_ref() else {
         return Err(Error::NotFound);
     };
+    // The cap goes before the database work and the signing: a signed-in
+    // member always succeeds here, so what is counted is the call itself.
+    if !app.limits.allow(&format!("matrix:{}", v.account_id), ratelimit::MATRIX_TOKEN) {
+        return Err(Error::TooFast);
+    }
     let localpart = localpart_of(&app, v.account_id, &v.name).await?;
     let token = jwt(key, &localpart, OffsetDateTime::now_utc().unix_timestamp());
     Ok(Json(json!({"token": token, "localpart": localpart, "display_name": v.name})))

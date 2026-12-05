@@ -27,3 +27,27 @@ async fn matrix_is_not_routed_without_a_signing_key() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn asking_for_matrix_tokens_too_fast_is_slowed_down() {
+    let Some(app) = common::app_matrix().await else { return };
+    let a = app.sign_in("Ana").await;
+    let mut codes = vec![];
+    for _ in 0..12 {
+        codes.push(app.req(&a, axum::http::Method::POST, "/api/matrix/token", Some(serde_json::json!({}))).await.0);
+    }
+    assert_eq!(&codes[..10], &[StatusCode::OK; 10], "ten in a row are plenty for a person");
+    assert_eq!(codes[10], StatusCode::TOO_MANY_REQUESTS);
+    app.drop_db().await;
+}
+
+#[tokio::test]
+async fn the_route_keeps_the_same_matrix_name_for_an_account() {
+    let Some(app) = common::app_matrix().await else { return };
+    let a = app.sign_in("Ana").await;
+    let first = app.req(&a, axum::http::Method::POST, "/api/matrix/token", Some(serde_json::json!({}))).await.1;
+    let again = app.req(&a, axum::http::Method::POST, "/api/matrix/token", Some(serde_json::json!({}))).await.1;
+    assert_eq!(first["localpart"], again["localpart"]);
+    assert_eq!(first["localpart"], "raye-ana");
+    app.drop_db().await;
+}

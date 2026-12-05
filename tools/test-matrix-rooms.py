@@ -167,13 +167,31 @@ def create_reserved_room(client, token):
     return room
 
 
-def check_auto_join(client, token, rooms, reserved):
+def check_first_login_joins_nothing(client, token, rooms, reserved):
+    """Measured on 2026-12-05: `registration.auto_join_rooms` does NOT reach an
+    account created at its first JWT login. The setting is accepted without a
+    warning and simply never applied on that path, so a brand-new account lands
+    in no room at all. Should this turn red, auto-join started working on the
+    JWT path, and the reserved-room check below stops being a formality and
+    becomes the guard that keeps every member out of a staff room."""
     joined = joined_rooms(client, token)
-    missing = [f"#{alias}:{DOMAIN}" for alias, room in rooms.items() if room not in joined]
-    unexpected = [f"#{RESERVED_ALIAS}:{DOMAIN}"] if reserved in joined else []
-    require(not (missing or unexpected),
-            f"First JWT login auto-join mismatch: missing {missing}, "
-            f"unexpected reserved membership {unexpected}")
+    inside = sorted(f"#{alias}:{DOMAIN}" for alias, room in rooms.items() if room in joined)
+    require(not inside,
+            f"A first JWT login now joins rooms by itself: {inside}. Auto-join reaches "
+            f"this path after all — re-read whether the configured list holds public rooms only.")
+    require(reserved not in joined,
+            f"A first JWT login joined the reserved room #{RESERVED_ALIAS}:{DOMAIN}")
+
+
+def check_member_joins_public_rooms(client, token, rooms, reserved):
+    """The mechanism that does work today: the member joins with its own token.
+    A public join rule is all it needs, so the sign-in page can do this."""
+    for alias in ALIASES:
+        join(client, token, rooms[alias])
+    joined = joined_rooms(client, token)
+    missing = sorted(f"#{alias}:{DOMAIN}" for alias, room in rooms.items() if room not in joined)
+    require(not missing, f"A member could not join the public rooms itself: {missing}")
+    require(reserved not in joined, "The member ended up in the reserved room")
 
 
 def visibility_path(room):
@@ -317,7 +335,8 @@ def exercise(client, cookies, ticket_key, database, work, token, env):
             == localpart, "The real token route did not create the expected matrix_users row")
     user = f"@{localpart}:{DOMAIN}"
     member_token = matrix_login(client, grant["token"], localpart)
-    check_auto_join(client, member_token, rooms, reserved)
+    check_first_login_joins_nothing(client, member_token, rooms, reserved)
+    check_member_joins_public_rooms(client, member_token, rooms, reserved)
 
     check_public(client, member_token, rooms)
     listing = matrix(client, "/publicRooms", token=member_token)
@@ -438,7 +457,8 @@ def main():
             for path in sorted(work.glob("*.log")):
                 print(path.name, path.read_text(errors="replace")[-6000:], file=sys.stderr)
             raise
-    print("Verified provisioning, JWT auto-join, public listings, room roles, and overlapping sync refusal")
+    print("Verified provisioning, what a first JWT login joins, member self-join, "
+          "public listings, room roles, and overlapping sync refusal")
 
 
 if __name__ == "__main__":

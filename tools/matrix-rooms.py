@@ -64,13 +64,16 @@ class Matrix:
     def ensure(self, alias, name, space=False):
         room = self.find(alias)
         if room:
+            path = "/directory/list/room/" + urllib.parse.quote(room, safe="")
+            if self.call("GET", path)["visibility"] != "public":
+                self.call("PUT", path, {"visibility": "public"})
             return room
         levels = {"users": {self.owner: 100}, "invite": 50, "kick": 50,
                   "ban": 50, "redact": 50}
         if alias == "announcements":
             levels["events_default"] = 75
         data = {"name": name, "room_alias_name": alias, "preset": "public_chat",
-                "visibility": "private", "room_version": "11",
+                "visibility": "public", "room_version": "11",
                 "power_level_content_override": levels}
         if space:
             data["creation_content"] = {"type": "m.space"}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prove Matrix room provisioning and role sync against disposable servers."""
+"""Check Matrix room provisioning, JWT auto-join and role sync on disposable servers."""
 
 import argparse
 import base64
@@ -27,6 +27,7 @@ MATRIX = login_bench.MATRIX
 DOMAIN = "matrix.test"
 ADMIN = "rooms-admin"
 ALIASES = ("raye-linux", "announcements", "general", "help", "ideas", "off-topic")
+RESERVED_ALIAS = "reserved"
 LOCK_KEY = 1380796755
 LOCK_ERROR = "Another Matrix room sync is already running (advisory lock held)"
 
@@ -149,6 +150,30 @@ def resolve(client, token, alias):
 
 def joined_rooms(client, token):
     return set(matrix(client, "/joined_rooms", token=token)["joined_rooms"])
+
+
+def create_reserved_room(client, token):
+    room = matrix(client, "/createRoom", token=token, method="POST", data={
+        "name": "Reserved test room",
+        "room_alias_name": RESERVED_ALIAS,
+        "preset": "public_chat",
+        "room_version": "11",
+    })["room_id"]
+    require(resolve(client, token, RESERVED_ALIAS) == room,
+            "The reserved alias did not resolve to its test room")
+    rules = matrix(client, f"/rooms/{segment(room)}/state/m.room.join_rules", token=token)
+    require(rules.get("join_rule") == "public", f"Reserved room is not publicly joinable: {rules}")
+    require(room in joined_rooms(client, token), "The admin did not join the reserved room")
+    return room
+
+
+def check_auto_join(client, token, rooms, reserved):
+    joined = joined_rooms(client, token)
+    missing = [f"#{alias}:{DOMAIN}" for alias, room in rooms.items() if room not in joined]
+    unexpected = [f"#{RESERVED_ALIAS}:{DOMAIN}"] if reserved in joined else []
+    require(not (missing or unexpected),
+            f"First JWT login auto-join mismatch: missing {missing}, "
+            f"unexpected reserved membership {unexpected}")
 
 
 def visibility_path(room):
@@ -278,9 +303,10 @@ def check_overlap(database, env, work):
         require(first.wait(timeout=60) == 0, "The first sync failed after the test released its table lock")
 
 
-def exercise(client, cookies, matrix_key, ticket_key, database, work, token, env):
+def exercise(client, cookies, ticket_key, database, work, token, env):
     check_homeserver(env)
     rooms = check_provision(client, token, env)
+    reserved = create_reserved_room(client, token)
     room = rooms["announcements"]
     account = str(uuid.uuid4())
     grant, _ = login_bench.sign_in_and_ask(client, cookies, ticket_key, work / "message",
@@ -291,6 +317,7 @@ def exercise(client, cookies, matrix_key, ticket_key, database, work, token, env
             == localpart, "The real token route did not create the expected matrix_users row")
     user = f"@{localpart}:{DOMAIN}"
     member_token = matrix_login(client, grant["token"], localpart)
+    check_auto_join(client, member_token, rooms, reserved)
 
     check_public(client, member_token, rooms)
     listing = matrix(client, "/publicRooms", token=member_token)
@@ -298,9 +325,7 @@ def exercise(client, cookies, matrix_key, ticket_key, database, work, token, env
     require({rooms[alias] for alias in ALIASES[1:]} <= listed,
             f"A member could not discover all five rooms in the public directory: {listed}")
 
-    join(client, member_token, rooms["general"])
     send(client, member_token, rooms["general"], "Ordinary member can post in general", allowed=True)
-    join(client, member_token, room)
     send(client, member_token, room, "Ordinary member is refused in announcements", allowed=False)
 
     def set_role(role, ban="NULL"):
@@ -369,7 +394,13 @@ def main():
         seed, matrix_public = login_bench.keypair(matrix_key)
         _, ticket_public = login_bench.keypair(ticket_key)
         config = work / "tuwunel.toml"
-        config.write_text(login_bench.matrix_config(work, matrix_public))
+        registration = "[global.registration]\n"
+        auto_join_rooms = json.dumps([f"#{alias}:{DOMAIN}" for alias in ALIASES])
+        base_config = login_bench.matrix_config(work, matrix_public)
+        require(base_config.count(registration) == 1, "Expected one Tuwunel registration table")
+        config.write_text(base_config.replace(
+            registration, f"{registration}auto_join_rooms = {auto_join_rooms}\n", 1,
+        ))
         matrix_env = {key: value for key, value in os.environ.items()
                       if not key.startswith(("TUWUNEL_", "CONDUIT_"))}
         matrix_env["TUWUNEL_CONFIG"] = str(config)
@@ -402,12 +433,12 @@ def main():
 
             env = dict(os.environ, RAYE_MATRIX_ADMIN_TOKEN=token, RAYE_MATRIX_DATABASE_URL=database,
                        NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
-            exercise(client, cookies, matrix_key, ticket_key, database, work, token, env)
+            exercise(client, cookies, ticket_key, database, work, token, env)
         except Exception:
             for path in sorted(work.glob("*.log")):
                 print(path.name, path.read_text(errors="replace")[-6000:], file=sys.stderr)
             raise
-    print("Verified provisioning, public listings, room roles, and overlapping sync refusal")
+    print("Verified provisioning, JWT auto-join, public listings, room roles, and overlapping sync refusal")
 
 
 if __name__ == "__main__":

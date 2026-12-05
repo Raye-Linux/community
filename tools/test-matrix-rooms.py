@@ -1,0 +1,406 @@
+#!/usr/bin/env python3
+"""Prove Matrix room provisioning and role sync against disposable servers."""
+
+import argparse
+import base64
+import contextlib
+import http.cookiejar
+import json
+import os
+from pathlib import Path
+import runpy
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from types import SimpleNamespace
+import urllib.parse
+import urllib.request
+import uuid
+
+TOOLS = Path(__file__).resolve().parent
+# Reuse the step-1 environment, signing and authenticated Community request helpers.
+login_bench = SimpleNamespace(**runpy.run_path(str(TOOLS / "test-matrix-login.py")))
+COMMUNITY = login_bench.COMMUNITY
+MATRIX = login_bench.MATRIX
+DOMAIN = "matrix.test"
+ADMIN = "rooms-admin"
+ALIASES = ("raye-linux", "announcements", "general", "help", "ideas", "off-topic")
+LOCK_KEY = 1380796755
+LOCK_ERROR = "Another Matrix room sync is already running (advisory lock held)"
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def segment(value):
+    return urllib.parse.quote(value, safe="")
+
+
+def matrix(client, path, *, token=None, method="GET", data=None, expected=200):
+    headers = {"Authorization": "Bearer " + token} if token else {}
+    with login_bench.request(client, MATRIX + "/_matrix/client/v3" + path,
+                             data, headers, method=method) as response:
+        raw = response.read()
+        require(response.status == expected,
+                f"{method} {path}: expected HTTP {expected}, got {response.status}: {raw!r}")
+        return json.loads(raw)
+
+
+def admin_jwt(key, scratch):
+    now = int(time.time())
+    header = login_bench.b64(json.dumps(dict(alg="EdDSA", typ="JWT")).encode())
+    claims = login_bench.b64(json.dumps(dict(
+        iss="raye-community", aud="raye-matrix", sub=ADMIN, iat=now, exp=now + 120,
+    )).encode())
+    unsigned = f"{header}.{claims}"
+    return unsigned + "." + login_bench.sign(key, scratch, unsigned)
+
+
+def matrix_login(client, jwt, localpart):
+    result = matrix(client, "/login", method="POST",
+                    data={"type": "org.matrix.login.jwt", "token": jwt})
+    require(result["user_id"] == f"@{localpart}:{DOMAIN}",
+            f"Unexpected Matrix user ID: {result['user_id']}")
+    require(bool(result["access_token"]), "Matrix login returned no access token")
+    return result["access_token"]
+
+
+def psql_args(database):
+    return ["psql", "-XAt", "-v", "ON_ERROR_STOP=1", "--dbname", database]
+
+
+def sql(database, statement):
+    return subprocess.check_output([*psql_args(database), "-c", statement],
+                                   text=True, timeout=10).strip()
+
+
+@contextlib.contextmanager
+def throwaway_database(admin):
+    parts = urllib.parse.urlsplit(admin)
+    options = dict(urllib.parse.parse_qsl(parts.query, keep_blank_values=True))
+    require(parts.scheme in ("postgres", "postgresql") and not parts.fragment
+            and not {"dbname", "service"}.intersection(options),
+            "RAYE_COMMUNITY_TEST_DB must be a PostgreSQL URL without a dbname or service query option")
+    name = "m_" + uuid.uuid4().hex
+    database = urllib.parse.urlunsplit(parts._replace(path="/" + name))
+    sql(admin, f'CREATE DATABASE "{name}"')
+    try:
+        require(sql(database, "SELECT current_database()") == name,
+                "The bench URL did not select the throwaway database")
+        yield database
+    finally:
+        sql(admin, f'DROP DATABASE "{name}" WITH (FORCE)')
+
+
+def stop(process):
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+def start(stack, command, log_path, env):
+    with log_path.open("a") as log:
+        process = subprocess.Popen(command, stdin=subprocess.DEVNULL,
+                                   stdout=log, stderr=log, env=env)
+    stack.callback(stop, process)
+    return process
+
+
+def rooms_command(command, homeserver=MATRIX):
+    args = [sys.executable, "-u", str(TOOLS / "matrix-rooms.py"), command, "--domain", DOMAIN]
+    if homeserver is not None:
+        args.extend(["--homeserver", homeserver])
+    return args
+
+
+def run_rooms(command, env):
+    result = subprocess.run(rooms_command(command), env=env, capture_output=True,
+                            text=True, timeout=60)
+    require(result.returncode == 0, f"{command} failed: {result.stderr}")
+    return result.stdout.strip()
+
+
+def check_homeserver(env):
+    no_address = subprocess.run(rooms_command("provision", homeserver=None), env=env,
+                                capture_output=True, text=True, timeout=5)
+    require(no_address.returncode == 2 and "--homeserver" in no_address.stderr,
+            "Provision without --homeserver did not report a required option")
+    wrong_address = subprocess.run(rooms_command("provision", COMMUNITY), env=env,
+                                   capture_output=True, text=True, timeout=5)
+    require(wrong_address.returncode == 1 and COMMUNITY in wrong_address.stderr
+            and "/_matrix/client/versions" in wrong_address.stderr
+            and "did not serve a Matrix client version" in wrong_address.stderr,
+            f"Wrong homeserver diagnostic: {wrong_address.stderr}")
+
+
+def resolve(client, token, alias):
+    return matrix(client, "/directory/room/" + segment(f"#{alias}:{DOMAIN}"),
+                  token=token)["room_id"]
+
+
+def joined_rooms(client, token):
+    return set(matrix(client, "/joined_rooms", token=token)["joined_rooms"])
+
+
+def visibility_path(room):
+    return "/directory/list/room/" + segment(room)
+
+
+def check_public(client, token, rooms):
+    for alias, room in rooms.items():
+        listing = matrix(client, visibility_path(room), token=token)
+        require(listing["visibility"] == "public", f"#{alias} is absent from the public directory")
+
+
+def check_provision(client, token, env):
+    # Verify version 11 both in capabilities and on the rooms actually created.
+    capabilities = matrix(client, "/capabilities", token=token)["capabilities"]
+    version = capabilities["m.room_versions"]["available"].get("11")
+    require(version in ("stable", "unstable"), "Tuwunel does not advertise room version 11")
+
+    before = joined_rooms(client, token)
+    space = run_rooms("provision", env)
+    rooms = {alias: resolve(client, token, alias) for alias in ALIASES}
+    require(len(set(rooms.values())) == len(ALIASES) and rooms["raye-linux"] == space,
+            f"Provision did not resolve one distinct space and five rooms: {rooms}")
+    after = joined_rooms(client, token)
+    require(after - before == set(rooms.values()) and before <= after,
+            f"Unexpected joined room changes during provision: {after - before}")
+    check_public(client, token, rooms)
+    for alias, room in rooms.items():
+        creation = matrix(client, f"/rooms/{segment(room)}/state/m.room.create", token=token)
+        require(creation.get("room_version") == "11", f"Wrong room version for #{alias}: {creation}")
+        expected_type = "m.space" if alias == "raye-linux" else None
+        require(creation.get("type") == expected_type, f"Wrong room type for #{alias}: {creation}")
+
+    state = matrix(client, f"/rooms/{segment(space)}/state", token=token)
+    children = {event["state_key"]: event["content"] for event in state
+                if event["type"] == "m.space.child" and event["content"]}
+    expected_children = {rooms[alias]: {"via": [DOMAIN], "order": str(index), "suggested": True}
+                         for index, alias in enumerate(ALIASES[1:])}
+    require(children == expected_children, f"Unexpected space links: {children}")
+
+    require(run_rooms("provision", env) == space, "Second provision returned a different space")
+    require({alias: resolve(client, token, alias) for alias in ALIASES} == rooms
+            and joined_rooms(client, token) == after,
+            "Second provision changed room IDs or created extra rooms")
+
+    # Exercise repair of an existing private listing separately from the clean rerun.
+    path = visibility_path(rooms["ideas"])
+    matrix(client, path, token=token, method="PUT", data={"visibility": "private"})
+    require(matrix(client, path, token=token)["visibility"] == "private",
+            "Could not prepare a private listing to test repair")
+    require(run_rooms("provision", env) == space
+            and resolve(client, token, "ideas") == rooms["ideas"],
+            "Provision replaced an existing room when repairing its listing")
+    check_public(client, token, rooms)
+    return rooms
+
+
+def join(client, token, room):
+    result = matrix(client, "/join/" + segment(room), token=token, method="POST", data={})
+    require(result["room_id"] == room, f"Joined an unexpected room: {result}")
+
+
+def send(client, token, room, label, allowed):
+    path = f"/rooms/{segment(room)}/send/m.room.message/{uuid.uuid4().hex}"
+    result = matrix(client, path, token=token, method="PUT",
+                    data={"msgtype": "m.text", "body": label}, expected=200 if allowed else 403)
+    if allowed:
+        require(bool(result.get("event_id")), f"{label}: send returned no event ID")
+    else:
+        require(result.get("errcode") == "M_FORBIDDEN", f"{label}: unexpected refusal {result}")
+
+
+def check_grant(client, token, room, user, expected):
+    levels = matrix(client, f"/rooms/{segment(room)}/state/m.room.power_levels", token=token)
+    users = levels["users"]
+    require(levels.get("events_default") == 75 and users.get(f"@{ADMIN}:{DOMAIN}") == 100,
+            f"Sync changed the announcement threshold or owner grant: {levels}")
+    matches = user not in users if expected is None else users.get(user) == expected
+    require(matches, f"Expected grant {expected!r} for {user}, got {users.get(user)!r}")
+
+
+def wait_for_sql(database, query, why, process):
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        require(process.poll() is None, f"Process exited before {why}")
+        if sql(database, query) == "t":
+            return
+        time.sleep(0.1)
+    raise RuntimeError(f"Timed out waiting for {why}")
+
+
+def check_overlap(database, env, work):
+    # Block the first sync on its real role SELECT, after it has taken the
+    # advisory lock. PostgreSQL exposes both locks so scheduling is observable.
+    table_lock = """SELECT EXISTS (
+        SELECT FROM pg_locks WHERE relation = 'matrix_users'::regclass
+        AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+        AND mode = '{}' AND granted = {}
+    )"""
+    with contextlib.ExitStack() as stack:
+        with (work / "blocker.log").open("w") as log:
+            blocker = subprocess.Popen([*psql_args(database), "-f", "-"],
+                                       stdin=subprocess.PIPE, stdout=log, stderr=log, text=True)
+        stack.callback(stop, blocker)
+        stack.callback(blocker.stdin.close)
+        blocker.stdin.write("BEGIN;\nLOCK TABLE matrix_users IN ACCESS EXCLUSIVE MODE;\n")
+        blocker.stdin.flush()
+        wait_for_sql(database, table_lock.format("AccessExclusiveLock", "true"),
+                     "the test transaction to hold the table lock", blocker)
+        first = start(stack, rooms_command("sync"), work / "first-sync.log", env)
+        wait_for_sql(database, table_lock.format("AccessShareLock", "false"),
+                     "the first sync to reach its blocked role query", first)
+        require(sql(database, f"""SELECT EXISTS (
+            SELECT FROM pg_locks
+            WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database
+                  WHERE datname = current_database())
+            AND classid = 0 AND objid = {LOCK_KEY} AND objsubid = 1 AND granted
+        )""") == "t", "The first sync reached its role query without the advisory lock")
+        second = subprocess.run(rooms_command("sync"), env=env, capture_output=True,
+                                text=True, timeout=5)
+        require(second.returncode == 1 and LOCK_ERROR in second.stderr,
+                f"Second sync did not refuse on the advisory lock: {second.returncode}, {second.stderr}")
+        require(first.poll() is None, "The first sync had already finished when the second refused")
+        blocker.stdin.write("ROLLBACK;\n")
+        blocker.stdin.close()
+        require(blocker.wait(timeout=5) == 0, "Test transaction failed")
+        require(first.wait(timeout=60) == 0, "The first sync failed after the test released its table lock")
+
+
+def exercise(client, cookies, matrix_key, ticket_key, database, work, token, env):
+    check_homeserver(env)
+    rooms = check_provision(client, token, env)
+    room = rooms["announcements"]
+    account = str(uuid.uuid4())
+    grant, _ = login_bench.sign_in_and_ask(client, cookies, ticket_key, work / "message",
+                                         account, "Matrix Rooms Integration")
+    localpart = grant["localpart"]
+    require(localpart.startswith("raye-"), f"Community returned unexpected localpart {localpart}")
+    require(sql(database, f"SELECT localpart FROM matrix_users WHERE account_id = '{account}'")
+            == localpart, "The real token route did not create the expected matrix_users row")
+    user = f"@{localpart}:{DOMAIN}"
+    member_token = matrix_login(client, grant["token"], localpart)
+
+    check_public(client, member_token, rooms)
+    listing = matrix(client, "/publicRooms", token=member_token)
+    listed = {entry["room_id"] for entry in listing["chunk"]}
+    require({rooms[alias] for alias in ALIASES[1:]} <= listed,
+            f"A member could not discover all five rooms in the public directory: {listed}")
+
+    join(client, member_token, rooms["general"])
+    send(client, member_token, rooms["general"], "Ordinary member can post in general", allowed=True)
+    join(client, member_token, room)
+    send(client, member_token, room, "Ordinary member is refused in announcements", allowed=False)
+
+    def set_role(role, ban="NULL"):
+        result = sql(database, f"""UPDATE members SET role = '{role}', banned_until = {ban}
+            WHERE account_id = '{account}' RETURNING role, coalesce(banned_until > now(), false)""")
+        require(result == f"{role}|{'f' if ban == 'NULL' else 't'}",
+                f"Could not prepare Raye role {role} with banned_until = {ban}: {result}")
+
+    # Leave and rejoin after promotion so the linked account follows the staff
+    # join flow as well as the initial ordinary-member flow.
+    matrix(client, f"/rooms/{segment(room)}/leave", token=member_token, method="POST", data={})
+    set_role("staff")
+    join(client, member_token, room)
+    run_rooms("sync", env)
+    check_grant(client, token, room, user, 75)
+    send(client, member_token, room, "Staff can post in announcements", allowed=True)
+
+    set_role("member")
+    run_rooms("sync", env)
+    check_grant(client, token, room, user, None)
+    send(client, member_token, room, "Demoted member is refused", allowed=False)
+
+    set_role("staff")
+    check_overlap(database, env, work)
+    check_grant(client, token, room, user, 75)
+    send(client, member_token, room, "Promoted staff can post again", allowed=True)
+    # A fresh sync must be able to acquire the lock after the first process exits.
+    run_rooms("sync", env)
+    set_role("staff", "now() + interval '1 hour'")
+    run_rooms("sync", env)
+    check_grant(client, token, room, user, None)
+    send(client, member_token, room, "Banned staff is refused", allowed=False)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("deb", type=Path)
+    args = parser.parse_args()
+    # The unchanged step-1 sign-in helper uses assertions.
+    require(__debug__, "Run this bench with Python assertions enabled")
+    admin_url = os.environ["RAYE_COMMUNITY_TEST_DB"]
+    cookies = http.cookiejar.CookieJar()
+    client = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(cookies),
+        login_bench.KeepRedirect(),
+    )
+
+    for port in (18008, 18790):
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", port))
+
+    with throwaway_database(admin_url) as database, tempfile.TemporaryDirectory(
+        prefix=".matrix-rooms-test-", dir=Path.cwd()
+    ) as directory, contextlib.ExitStack() as stack:
+        work = Path(directory)
+        subprocess.run(["dpkg-deb", "-x", args.deb, work], check=True)
+        matrix_key, ticket_key = work / "matrix.pem", work / "ticket.pem"
+        seed, matrix_public = login_bench.keypair(matrix_key)
+        _, ticket_public = login_bench.keypair(ticket_key)
+        config = work / "tuwunel.toml"
+        config.write_text(login_bench.matrix_config(work, matrix_public))
+        matrix_env = {key: value for key, value in os.environ.items()
+                      if not key.startswith(("TUWUNEL_", "CONDUIT_"))}
+        matrix_env["TUWUNEL_CONFIG"] = str(config)
+        community_env = dict(
+            os.environ, RAYE_COMMUNITY_MATRIX_SEED=seed, RAYE_COMMUNITY_STAFF="",
+            RAYE_COMMUNITY_TICKET_PUBKEY=login_bench.b64(base64.b64decode(
+                ticket_public.splitlines()[1])[-32:]),
+            RAYE_COMMUNITY_DATABASE_URL=database, RAYE_COMMUNITY_LISTEN="127.0.0.1:18790",
+            RAYE_COMMUNITY_BASE_URL=COMMUNITY, RAYE_COMMUNITY_ACCOUNT_URL=COMMUNITY,
+        )
+
+        try:
+            command = [work / "usr/sbin/tuwunel"]
+            server = start(stack, command, work / "tuwunel.log", matrix_env)
+            community = start(stack, [args.binary.resolve()], work / "community.log", community_env)
+            versions = MATRIX + "/_matrix/client/versions"
+            login_bench.wait_for(client, versions, server)
+            login_bench.wait_for(client, COMMUNITY + "/healthz", community)
+            token = matrix_login(client, admin_jwt(matrix_key, work / "message"), ADMIN)
+
+            # The JWT creates the account. Tuwunel's documented startup command
+            # then grants server administration by joining it to the admin room.
+            stop(server)
+            server = start(stack, [*command, "--execute", f"users make-user-admin {ADMIN}"],
+                           work / "tuwunel.log", matrix_env)
+            login_bench.wait_for(client, versions, server)
+            admin_room = resolve(client, token, "admins")
+            require(admin_room in joined_rooms(client, token),
+                    "The JWT session is not joined to the Tuwunel admin room")
+
+            env = dict(os.environ, RAYE_MATRIX_ADMIN_TOKEN=token, RAYE_MATRIX_DATABASE_URL=database,
+                       NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
+            exercise(client, cookies, matrix_key, ticket_key, database, work, token, env)
+        except Exception:
+            for path in sorted(work.glob("*.log")):
+                print(path.name, path.read_text(errors="replace")[-6000:], file=sys.stderr)
+            raise
+    print("Verified provisioning, public listings, room roles, and overlapping sync refusal")
+
+
+if __name__ == "__main__":
+    main()

@@ -12,9 +12,14 @@ import urllib.request
 
 # Raye Matrix room sync advisory lock, scoped to the PostgreSQL database.
 SYNC_LOCK_KEY = 1380796755
-PSQL = ("psql", "-XAt", "-v", "ON_ERROR_STOP=1")
-
 ROOMS = ("announcements", "general", "help", "ideas", "off-topic")
+
+
+def psql_args():
+    args = ["psql", "-XAt", "-v", "ON_ERROR_STOP=1"]
+    if database := os.environ.get("RAYE_MATRIX_DATABASE_URL"):
+        args.extend(["--dbname", database])
+    return args
 
 
 class Matrix:
@@ -101,7 +106,7 @@ def sync_lock():
     # Keep psql reading stdin so its session owns the lock until sync ends.
     # A transaction or a one-shot psql call would release it before the writes.
     with subprocess.Popen(
-        [*PSQL, "-c", f"SELECT pg_try_advisory_lock({SYNC_LOCK_KEY}::bigint)", "-f", "-"],
+        [*psql_args(), "-c", f"SELECT pg_try_advisory_lock({SYNC_LOCK_KEY}::bigint)", "-f", "-"],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
     ) as session:
         try:
@@ -121,8 +126,8 @@ def sync_lock():
 
 
 def sync(matrix, lock_session):
-    # Use libpq's PG* environment and a read-only database role.
-    rows = subprocess.check_output([*PSQL, "-c", """
+    # Use a read-only database role via libpq settings or an explicit URL.
+    rows = subprocess.check_output([*psql_args(), "-c", """
         SELECT coalesce(json_object_agg(u.localpart,
             CASE WHEN m.banned_until > now() THEN 0
                  WHEN m.role = 'staff' THEN 75

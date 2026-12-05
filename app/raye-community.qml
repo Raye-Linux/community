@@ -72,10 +72,13 @@ ApplicationWindow {
             permission.deny();
         }
         onLoadingChanged: function (info) {
-            if (info.status === WebEngineView.LoadFailedStatus && info.errorDomain !== WebEngineView.NoErrorDomain)
-                win.failed = true;
-            else if (info.status === WebEngineView.LoadSucceededStatus)
+            if (info.status === WebEngineView.Load && info.errorDomain !== WebEngineView.NoErrorDomain) {
+                var clientHttp = info.errorDomain === WebEngineLoadingInfo.HttpsStatusCodeDomain
+                    && info.errorcode >= 400 && info.errorcode < 500;
+                win.failed = !clientHttp;
+            } else if (info.status === WebEngineView.LoadSucceededStatus) {
                 win.failed = false;
+            }
         }
         onTitleChanged: win.title = title ? title : "Raye Community"
     }

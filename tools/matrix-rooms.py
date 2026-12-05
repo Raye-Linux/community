@@ -2,12 +2,17 @@
 """Provision the Raye Linux space or sync ticket roles from PostgreSQL."""
 
 import argparse
+import contextlib
 import json
 import os
 import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
+
+# Raye Matrix room sync advisory lock, scoped to the PostgreSQL database.
+SYNC_LOCK_KEY = 1380796755
+PSQL = ("psql", "-XAt", "-v", "ON_ERROR_STOP=1")
 
 ROOMS = ("announcements", "general", "help", "ideas", "off-topic")
 
@@ -87,9 +92,33 @@ def provision(matrix):
     print(space)
 
 
-def sync(matrix):
+@contextlib.contextmanager
+def sync_lock():
+    # Keep psql reading stdin so its session owns the lock until sync ends.
+    # A transaction or a one-shot psql call would release it before the writes.
+    with subprocess.Popen(
+        [*PSQL, "-c", f"SELECT pg_try_advisory_lock({SYNC_LOCK_KEY}::bigint)", "-f", "-"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+    ) as session:
+        try:
+            result = session.stdout.readline().strip()
+            if result == "f":
+                raise RuntimeError("Another Matrix room sync is already running (advisory lock held)")
+            if result != "t":
+                raise RuntimeError("Could not acquire the PostgreSQL advisory lock for Matrix room sync")
+            yield session
+        finally:
+            session.stdin.close()
+            try:
+                session.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                session.kill()
+                session.wait()
+
+
+def sync(matrix, lock_session):
     # Use libpq's PG* environment and a read-only database role.
-    rows = subprocess.check_output(["psql", "-XAt", "-v", "ON_ERROR_STOP=1", "-c", """
+    rows = subprocess.check_output([*PSQL, "-c", """
         SELECT coalesce(json_object_agg(u.localpart,
             CASE WHEN m.banned_until > now() THEN 0
                  WHEN m.role = 'staff' THEN 75
@@ -119,6 +148,8 @@ def sync(matrix):
             else:
                 users.pop(user, None)
         if users != levels["users"]:
+            if lock_session.poll() is not None:
+                raise RuntimeError("Lost the PostgreSQL advisory lock during Matrix room sync")
             levels["users"] = users
             matrix.state(room, "m.room.power_levels", data=levels)
 
@@ -130,8 +161,13 @@ def main():
     parser.add_argument("--domain", default="rayelinux.com")
     args = parser.parse_args()
     try:
-        matrix = Matrix(args.homeserver, args.domain, os.environ["RAYE_MATRIX_ADMIN_TOKEN"])
-        (provision if args.command == "provision" else sync)(matrix)
+        lock = sync_lock() if args.command == "sync" else contextlib.nullcontext()
+        with lock as session:
+            matrix = Matrix(args.homeserver, args.domain, os.environ["RAYE_MATRIX_ADMIN_TOKEN"])
+            if args.command == "sync":
+                sync(matrix, session)
+            else:
+                provision(matrix)
     except RuntimeError as error:
         parser.exit(1, f"{error}\n")
 

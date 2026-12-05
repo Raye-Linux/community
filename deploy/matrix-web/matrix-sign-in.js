@@ -51,6 +51,25 @@ async function completeSignIn() {
       await new Promise(resolve => setTimeout(resolve, 1800));
     }
 
+    if (grant.first_sign_in) {
+      const domain = session.user_id.slice(session.user_id.indexOf(":") + 1);
+      const failedRooms = [];
+      for (const name of grant.rooms) {
+        const alias = "#" + name + ":" + domain;
+        try {
+          await json("/_matrix/client/v3/join/" + encodeURIComponent(alias), "POST", {}, {
+            Authorization: "Bearer " + session.access_token,
+          });
+        } catch {
+          failedRooms.push(alias);
+        }
+      }
+      if (failedRooms.length) {
+        statusLine.textContent = "Signed in. Could not join: " + failedRooms.join(", ");
+        await new Promise(resolve => setTimeout(resolve, 1800));
+      }
+    }
+
     // Cinny 4.12.8 setFallbackSession uses these four keys.
     localStorage.setItem("cinny_access_token", session.access_token);
     localStorage.setItem("cinny_device_id", session.device_id);

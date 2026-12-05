@@ -7,6 +7,7 @@ use axum::Json;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use ed25519_dalek::{Signer, SigningKey};
+use serde::Serialize;
 use serde_json::{json, Value};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -21,6 +22,21 @@ pub const ISSUER: &str = "raye-community";
 const LIFE_SECS: i64 = 120;
 const MAX_LEN: usize = 32;
 const PREFIX: &str = "raye-";
+
+// Every new member is offered these rooms. Include only public rooms.
+const WELCOME_ROOMS: &[&str] = &[
+    "raye-linux", "announcements", "general", "help", "ideas", "off-topic",
+];
+
+#[derive(Serialize)]
+pub struct TokenGrant {
+    // Keep the existing response's serialized field order.
+    display_name: String,
+    localpart: String,
+    token: String,
+    rooms: &'static [&'static str],
+    first_sign_in: bool,
+}
 
 /// The name's letters and digits in lowercase, `.`/`_`/`-` kept, the rest
 /// dropped; a name with nothing left gets one from the account id.
@@ -47,14 +63,14 @@ pub fn jwt(key: &SigningKey, localpart: &str, now: i64) -> String {
     format!("{signed}.{sig}")
 }
 
-/// The account's Matrix name: the one it already has, or a free one now.
-async fn localpart_of(app: &Shared, account: Uuid, name: &str) -> Result<String> {
+/// The account's Matrix name and whether this call created its mapping.
+async fn localpart_of(app: &Shared, account: Uuid, name: &str) -> Result<(String, bool)> {
     if let Some(l) = sqlx::query_scalar::<_, String>("SELECT localpart FROM matrix_users WHERE account_id = $1")
         .bind(account)
         .fetch_optional(&app.db)
         .await?
     {
-        return Ok(l);
+        return Ok((l, false));
     }
     let base = base_localpart(name, account);
     for n in 0..20u32 {
@@ -66,7 +82,7 @@ async fn localpart_of(app: &Shared, account: Uuid, name: &str) -> Result<String>
             .await?
             .rows_affected();
         if done == 1 {
-            return Ok(candidate);
+            return Ok((candidate, true));
         }
         // Another request for the same account may have won the race.
         if let Some(l) = sqlx::query_scalar::<_, String>("SELECT localpart FROM matrix_users WHERE account_id = $1")
@@ -74,14 +90,14 @@ async fn localpart_of(app: &Shared, account: Uuid, name: &str) -> Result<String>
             .fetch_optional(&app.db)
             .await?
         {
-            return Ok(l);
+            return Ok((l, false));
         }
     }
     Err(Error::Conflict("matrix_name_taken"))
 }
 
-/// `POST /api/matrix/token`: `{"token", "localpart", "display_name"}`.
-pub async fn token(State(app): State<Shared>, Member(v): Member) -> Result<Json<Value>> {
+/// Issue a Matrix JWT and tell the sign-in page whether to join the welcome rooms.
+pub async fn token(State(app): State<Shared>, Member(v): Member) -> Result<Json<TokenGrant>> {
     let Some(key) = app.config.matrix_key.as_ref() else {
         return Err(Error::NotFound);
     };
@@ -90,15 +106,42 @@ pub async fn token(State(app): State<Shared>, Member(v): Member) -> Result<Json<
     if !app.limits.allow(&format!("matrix:{}", v.account_id), ratelimit::MATRIX_TOKEN) {
         return Err(Error::TooFast);
     }
-    let localpart = localpart_of(&app, v.account_id, &v.name).await?;
+    let (localpart, first_sign_in) = localpart_of(&app, v.account_id, &v.name).await?;
     let token = jwt(key, &localpart, OffsetDateTime::now_utc().unix_timestamp());
-    Ok(Json(json!({"token": token, "localpart": localpart, "display_name": v.name})))
+    Ok(Json(TokenGrant {
+        display_name: v.name,
+        localpart,
+        token,
+        rooms: WELCOME_ROOMS,
+        first_sign_in,
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use ed25519_dalek::{Signature, Verifier};
+
+    #[test]
+    fn welcome_rooms_match_provisioning() {
+        let script = include_str!("../tools/matrix-rooms.py");
+        let tuple = script.lines()
+            .find_map(|line| line.strip_prefix("ROOMS = ("))
+            .and_then(|line| line.trim().strip_suffix(')'))
+            .expect("expected a ROOMS tuple in matrix-rooms.py");
+        let space = script.lines()
+            .find_map(|line| line.trim().strip_prefix("space = matrix.ensure(\""))
+            .and_then(|line| line.split_once('"'))
+            .map(|(alias, _)| alias)
+            .expect("expected a provisioned space alias in matrix-rooms.py");
+        let mut provisioned = vec![space];
+        for entry in tuple.trim_end_matches(',').split(',') {
+            let alias = entry.trim().strip_prefix('"').and_then(|entry| entry.strip_suffix('"'))
+                .expect("expected a quoted room alias in ROOMS");
+            provisioned.push(alias);
+        }
+        assert_eq!(WELCOME_ROOMS, provisioned.as_slice());
+    }
 
     #[test]
     fn a_name_becomes_a_matrix_localpart() {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check Matrix room provisioning, JWT auto-join and role sync on disposable servers."""
+"""Check Matrix room provisioning, the first-sign-in welcome and role sync on disposable servers."""
 
 import argparse
 import base64
@@ -26,7 +26,7 @@ COMMUNITY = login_bench.COMMUNITY
 MATRIX = login_bench.MATRIX
 DOMAIN = "matrix.test"
 ADMIN = "rooms-admin"
-ALIASES = ("raye-linux", "announcements", "general", "help", "ideas", "off-topic")
+ALIASES = ("raye-linux", *runpy.run_path(str(TOOLS / "matrix-rooms.py"))["ROOMS"])
 RESERVED_ALIAS = "reserved"
 LOCK_KEY = 1380796755
 LOCK_ERROR = "Another Matrix room sync is already running (advisory lock held)"
@@ -167,31 +167,139 @@ def create_reserved_room(client, token):
     return room
 
 
-def check_first_login_joins_nothing(client, token, rooms, reserved):
-    """Measured on 2026-12-05: `registration.auto_join_rooms` does NOT reach an
-    account created at its first JWT login. The setting is accepted without a
-    warning and simply never applied on that path, so a brand-new account lands
-    in no room at all. Should this turn red, auto-join started working on the
-    JWT path, and the reserved-room check below stops being a formality and
-    becomes the guard that keeps every member out of a staff room."""
-    joined = joined_rooms(client, token)
-    inside = sorted(f"#{alias}:{DOMAIN}" for alias, room in rooms.items() if room in joined)
-    require(not inside,
-            f"A first JWT login now joins rooms by itself: {inside}. Auto-join reaches "
-            f"this path after all — re-read whether the configured list holds public rooms only.")
-    require(reserved not in joined,
-            f"A first JWT login joined the reserved room #{RESERVED_ALIAS}:{DOMAIN}")
+# Run the shipped page in Node 18+ with a minimal browser environment. Only
+# transport and browser state are supplied here. The page makes the requests.
+SIGN_IN_PAGE = TOOLS.parent / "deploy" / "matrix-web" / "matrix-sign-in.js"
+SIGN_IN_DRIVER = """
+const fs = require("node:fs");
+const vm = require("node:vm");
+const { community, matrix, cookie, failAlias } = JSON.parse(fs.readFileSync(0, "utf8"));
+const button = {};
+const status = {};
+const stored = new Map();
+const joins = [];
+let grant, redirect;
+const page = vm.createContext({
+  document: { querySelector: selector => selector === "#sign-in" ? button : status },
+  history: { replaceState() {} },
+  location: {
+    origin: "https://community.rayelinux.com",
+    search: "",
+    replace: path => { redirect = path; },
+  },
+  localStorage: {
+    getItem: key => stored.get(key) ?? null,
+    setItem: (key, value) => stored.set(key, value),
+  },
+  URLSearchParams,
+  setTimeout,
+  fetch: async (path, options) => {
+    const isMatrix = path.startsWith("/_matrix/");
+    const base = isMatrix ? matrix : community;
+    if (path.startsWith("/_matrix/client/v3/join/")) {
+      const alias = decodeURIComponent(path.slice("/_matrix/client/v3/join/".length));
+      joins.push(alias);
+      if (alias === failAlias) return new Response("{}", { status: 503 });
+    }
+    const response = await fetch(base + path, {
+      ...options,
+      redirect: "error",
+      headers: isMatrix ? options.headers : { ...options.headers, Cookie: cookie },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (path === "/api/matrix/token" && response.ok) grant = await response.clone().json();
+    return response;
+  },
+});
+
+(async () => {
+  vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), page);
+  await vm.runInContext("completeSignIn()", page);
+  if (redirect !== "/cinny/#/home/") throw new Error(status.textContent);
+  console.log(JSON.stringify({
+    grant: grant && { ...grant, token: undefined },
+    joins,
+    status: status.textContent,
+    user: stored.get("cinny_user_id"),
+    access_token: stored.get("cinny_access_token"),
+  }));
+})().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
+"""
 
 
-def check_member_joins_public_rooms(client, token, rooms, reserved):
-    """The mechanism that does work today: the member joins with its own token.
-    A public join rule is all it needs, so the sign-in page can do this."""
-    for alias in ALIASES:
-        join(client, token, rooms[alias])
-    joined = joined_rooms(client, token)
-    missing = sorted(f"#{alias}:{DOMAIN}" for alias, room in rooms.items() if room not in joined)
-    require(not missing, f"A member could not join the public rooms itself: {missing}")
-    require(reserved not in joined, "The member ended up in the reserved room")
+def sign_in_page(cookies, *, fail_alias=None):
+    request = urllib.request.Request(COMMUNITY + "/api/me")
+    cookies.add_cookie_header(request)
+    cookie = request.get_header("Cookie")
+    require(bool(cookie), "Missing Community session cookie for the sign-in page")
+    result = subprocess.run(
+        ["node", "-e", SIGN_IN_DRIVER, str(SIGN_IN_PAGE)],
+        input=json.dumps(dict(community=COMMUNITY, matrix=MATRIX, cookie=cookie,
+                              failAlias=fail_alias)),
+        capture_output=True, text=True, timeout=60,
+    )
+    require(result.returncode == 0, f"Sign-in page failed: {result.stderr}")
+    return json.loads(result.stdout)
+
+
+def start_community_session(client, cookies, ticket_key, work, account, name):
+    ticket = login_bench.ticket_for(ticket_key, work / "message",
+                                   login_bench.start_state(client, cookies), account, name)
+    with login_bench.request(client, COMMUNITY + "/api/auth/ticket", {"ticket": ticket}) as response:
+        require(response.status == 200, "Could not establish the new Community session")
+
+def check_welcome(client, cookies, ticket_key, database, work, rooms, reserved, account):
+    start_community_session(client, cookies, ticket_key, work, account, "Matrix Rooms Integration")
+    first = sign_in_page(cookies)
+    grant = first["grant"]
+    localpart = grant["localpart"]
+    require(localpart.startswith("raye-"), f"Community returned unexpected localpart {localpart}")
+    require(sql(database, f"SELECT localpart FROM matrix_users WHERE account_id = '{account}'")
+            == localpart, "The real token route did not create the expected matrix_users row")
+    user = f"@{localpart}:{DOMAIN}"
+    require(first["user"] == user and bool(first["access_token"]),
+            "The sign-in page did not store the expected Matrix session")
+    require(grant["first_sign_in"] is True, "The first token grant did not mark first sign-in")
+    joined = joined_rooms(client, first["access_token"])
+    require(reserved not in joined, "The first sign-in joined the publicly joinable reserved room")
+    missing = [alias for alias, room in rooms.items() if room not in joined]
+    require(not missing, f"The first sign-in missed welcome rooms: {missing}")
+    require(grant["rooms"] == list(ALIASES), "The token route returned unexpected welcome rooms")
+    require(first["joins"] == [f"#{alias}:{DOMAIN}" for alias in ALIASES],
+            f"The page did not join the welcome aliases in order: {first['joins']}")
+
+    off_topic = rooms["off-topic"]
+    matrix(client, f"/rooms/{segment(off_topic)}/leave", token=first["access_token"],
+           method="POST", data={})
+    require(off_topic not in joined_rooms(client, first["access_token"]),
+            "Could not leave off-topic before the second sign-in")
+
+    again = sign_in_page(cookies)
+    require(again["grant"]["first_sign_in"] is False, "The second grant marked first sign-in")
+    require(again["user"] == user and bool(again["access_token"]),
+            "The repeat sign-in did not store a session for the same Matrix user")
+    joined = joined_rooms(client, again["access_token"])
+    require(off_topic not in joined, "The repeat sign-in rejoined off-topic after the member left")
+    require(reserved not in joined, "The repeat sign-in joined the reserved room")
+    require(not again["joins"], f"The repeat sign-in attempted room joins: {again['joins']}")
+    return user, again["access_token"]
+
+
+def check_failed_welcome_join(client, cookies, ticket_key, work, rooms):
+    start_community_session(client, cookies, ticket_key, work, str(uuid.uuid4()),
+                            "Matrix Join Failure Integration")
+    failed_alias = f"#general:{DOMAIN}"
+    first = sign_in_page(cookies, fail_alias=failed_alias)
+    require(first["grant"]["first_sign_in"] is True and bool(first["access_token"]),
+            "A failed join prevented the first sign-in from storing a Matrix session")
+    require(failed_alias in first["status"], "The status line did not identify the failed join")
+    joined = joined_rooms(client, first["access_token"])
+    require(rooms["general"] not in joined
+            and {room for alias, room in rooms.items() if alias != "general"} <= joined,
+            "A failed join prevented the remaining welcome joins")
 
 
 def visibility_path(room):
@@ -327,16 +435,9 @@ def exercise(client, cookies, ticket_key, database, work, token, env):
     reserved = create_reserved_room(client, token)
     room = rooms["announcements"]
     account = str(uuid.uuid4())
-    grant, _ = login_bench.sign_in_and_ask(client, cookies, ticket_key, work / "message",
-                                         account, "Matrix Rooms Integration")
-    localpart = grant["localpart"]
-    require(localpart.startswith("raye-"), f"Community returned unexpected localpart {localpart}")
-    require(sql(database, f"SELECT localpart FROM matrix_users WHERE account_id = '{account}'")
-            == localpart, "The real token route did not create the expected matrix_users row")
-    user = f"@{localpart}:{DOMAIN}"
-    member_token = matrix_login(client, grant["token"], localpart)
-    check_first_login_joins_nothing(client, member_token, rooms, reserved)
-    check_member_joins_public_rooms(client, member_token, rooms, reserved)
+    user, member_token = check_welcome(
+        client, cookies, ticket_key, database, work, rooms, reserved, account,
+    )
 
     check_public(client, member_token, rooms)
     listing = matrix(client, "/publicRooms", token=member_token)
@@ -377,6 +478,7 @@ def exercise(client, cookies, ticket_key, database, work, token, env):
     run_rooms("sync", env)
     check_grant(client, token, room, user, None)
     send(client, member_token, room, "Banned staff is refused", allowed=False)
+    check_failed_welcome_join(client, cookies, ticket_key, work, rooms)
 
 
 def main():
@@ -413,13 +515,7 @@ def main():
         seed, matrix_public = login_bench.keypair(matrix_key)
         _, ticket_public = login_bench.keypair(ticket_key)
         config = work / "tuwunel.toml"
-        registration = "[global.registration]\n"
-        auto_join_rooms = json.dumps([f"#{alias}:{DOMAIN}" for alias in ALIASES])
-        base_config = login_bench.matrix_config(work, matrix_public)
-        require(base_config.count(registration) == 1, "Expected one Tuwunel registration table")
-        config.write_text(base_config.replace(
-            registration, f"{registration}auto_join_rooms = {auto_join_rooms}\n", 1,
-        ))
+        config.write_text(login_bench.matrix_config(work, matrix_public))
         matrix_env = {key: value for key, value in os.environ.items()
                       if not key.startswith(("TUWUNEL_", "CONDUIT_"))}
         matrix_env["TUWUNEL_CONFIG"] = str(config)
@@ -457,8 +553,8 @@ def main():
             for path in sorted(work.glob("*.log")):
                 print(path.name, path.read_text(errors="replace")[-6000:], file=sys.stderr)
             raise
-    print("Verified provisioning, what a first JWT login joins, member self-join, "
-          "public listings, room roles, and overlapping sync refusal")
+    print("Verified provisioning, the first-sign-in welcome, no rejoin after leaving, "
+          "failed join recovery, public listings, room roles, and overlapping sync refusal")
 
 
 if __name__ == "__main__":

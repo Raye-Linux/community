@@ -72,6 +72,7 @@ class Matrix:
                   "ban": 50, "redact": 50}
         if alias == "announcements":
             levels["events_default"] = 75
+        # The integration bench exercises this full payload against Tuwunel.
         data = {"name": name, "room_alias_name": alias, "preset": "public_chat",
                 "visibility": "public", "room_version": "11",
                 "power_level_content_override": levels}

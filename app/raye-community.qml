@@ -155,6 +155,7 @@ ApplicationWindow {
         settings.localContentCanAccessFileUrls: false
         settings.pluginsEnabled: false
         settings.screenCaptureEnabled: false
+        settings.playbackRequiresUserGesture: false
 
         onNavigationRequested: function (request) {
             if (!request.isMainFrame)

@@ -2,10 +2,14 @@
 #include <QDBusConnection>
 #include <QDBusInterface>
 #include <QDBusReply>
+#include <QElapsedTimer>
+#include <QFile>
 #include <QIcon>
 #include <QMenu>
+#include <QProcess>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QStandardPaths>
 #include <QSystemTrayIcon>
 #include <qtwebenginequickglobal.h>
 
@@ -14,6 +18,7 @@ constexpr auto service = "com.rayelinux.Community";
 constexpr auto objectPath = "/com/rayelinux/Community";
 constexpr auto notifications = "org.freedesktop.Notifications";
 constexpr auto notificationsPath = "/org/freedesktop/Notifications";
+constexpr auto pingSoundPath = "/usr/share/raye-community/ping.wav";
 }
 
 class Desktop : public QObject
@@ -45,11 +50,35 @@ public:
 
     Q_INVOKABLE bool hasTray() const { return QSystemTrayIcon::isSystemTrayAvailable(); }
 
+    Q_INVOKABLE void playPing()
+    {
+        if (lastPing.isValid() && lastPing.elapsed() < 800)
+            return;
+        if (!QFile::exists(pingSoundPath))
+            return;
+        lastPing.start();
+        const QString pwPlay = QStandardPaths::findExecutable("pw-play");
+        if (!pwPlay.isEmpty()) {
+            QProcess::startDetached(pwPlay, {pingSoundPath});
+            return;
+        }
+        const QString paPlay = QStandardPaths::findExecutable("paplay");
+        if (!paPlay.isEmpty())
+            QProcess::startDetached(paPlay, {pingSoundPath});
+    }
+
     Q_INVOKABLE uint notify(const QString &title, const QString &body)
     {
+        playPing();
         if (!notifier.isValid())
             return 0;
-        const QVariantMap hints{{"desktop-entry", "raye-community"}};
+        QVariantMap hints{
+            {"desktop-entry", "raye-community"},
+            {"category", "im.received"},
+            {"urgency", QVariant::fromValue<uchar>(1)},
+        };
+        if (QFile::exists(pingSoundPath))
+            hints.insert("sound-file", QString::fromLatin1(pingSoundPath));
         const QStringList actions{"default", tr("Open")};
         const QDBusReply<uint> reply = notifier.call(
             "Notify", "Raye Community", uint(0), "raye-community",
@@ -83,6 +112,7 @@ private:
     QMenu menu;
     QSystemTrayIcon tray;
     QDBusInterface notifier;
+    QElapsedTimer lastPing;
 };
 
 int main(int argc, char *argv[])

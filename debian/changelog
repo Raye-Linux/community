@@ -1,3 +1,12 @@
+raye-community (1.0.2) resolute; urgency=medium
+
+  * Play a real two-tone ping sound on incoming desktop notifications, even
+    when the window is closed to the background system tray.
+  * Keep notifications working cleanly in the background without opening a
+    window on login.
+
+ -- Raye Linux <raye-linux@users.noreply.github.com>  Mon, 07 Dec 2026 16:00:00 +0000
+
 raye-community (1.0.1) resolute; urgency=medium
 
   * Release the Matrix community desktop client and current role/avatar sync.

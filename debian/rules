@@ -9,3 +9,5 @@ override_dh_auto_test:
 execute_after_dh_install:
 	install -D -m 0644 app/raye-community.png \
 		debian/raye-community/usr/share/icons/hicolor/256x256/apps/raye-community.png
+	install -D -m 0644 app/ping.wav \
+		debian/raye-community/usr/share/raye-community/ping.wav

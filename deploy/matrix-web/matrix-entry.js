@@ -552,3 +552,107 @@ window.addEventListener("hashchange", openSignIn);
     }
   });
 })();
+
+// Crisp notification ping + mobile Service Worker Notification shim (Android Chrome & iOS PWA).
+(function initNotificationPing() {
+  const isDesktopApp = (navigator.userAgent || "").includes("RayeCommunityDesktop");
+  let pingAudio = null;
+  let lastPingAt = 0;
+
+  function ensureAudio() {
+    if (!pingAudio) {
+      pingAudio = new Audio("/cinny/ping.wav");
+      pingAudio.preload = "auto";
+      pingAudio.volume = 0.85;
+    }
+    return pingAudio;
+  }
+
+  function playWebPing() {
+    if (isDesktopApp) return; // Desktop wrapper plays native ping.wav via pw-play/paplay
+    const now = Date.now();
+    if (now - lastPingAt < 800) return;
+    lastPingAt = now;
+    try {
+      const a = ensureAudio();
+      a.currentTime = 0;
+      const p = a.play();
+      if (p && typeof p.catch === "function") p.catch(() => {});
+    } catch { /* ignore */ }
+    try {
+      if (navigator.vibrate) navigator.vibrate([80, 40, 80]);
+    } catch { /* ignore */ }
+  }
+
+  // Unlock audio & request notification permission on first user gesture (required on mobile browsers/PWAs).
+  let unlocked = false;
+  function onFirstGesture() {
+    if (unlocked) return;
+    unlocked = true;
+    try {
+      const a = ensureAudio();
+      a.muted = true;
+      const p = a.play();
+      if (p && typeof p.then === "function") {
+        p.then(() => {
+          a.pause();
+          a.currentTime = 0;
+          a.muted = false;
+        }).catch(() => { a.muted = false; });
+      } else {
+        a.muted = false;
+      }
+    } catch { /* ignore */ }
+    try {
+      if (typeof window.Notification === "function" && window.Notification.permission === "default") {
+        window.Notification.requestPermission().catch(() => {});
+      }
+    } catch { /* ignore */ }
+  }
+  window.addEventListener("pointerdown", onFirstGesture, { once: true, passive: true });
+  window.addEventListener("keydown", onFirstGesture, { once: true, passive: true });
+
+  // Wrap window.Notification so every ping plays /cinny/ping.wav and falls back to
+  // ServiceWorkerRegistration.showNotification() on mobile browsers where `new Notification()` throws.
+  const NativeNotification = window.Notification;
+  if (typeof NativeNotification !== "function") return;
+
+  function RayeNotification(title, options) {
+    const opts = Object.assign(
+      {
+        icon: "/cinny/raye-logo.png",
+        badge: "/cinny/raye-logo.png",
+        vibrate: [80, 40, 80],
+        renotify: true,
+        silent: false,
+      },
+      options || {}
+    );
+    playWebPing();
+    try {
+      return new NativeNotification(title, opts);
+    } catch {
+      // Android Chrome & iOS Home Screen PWAs require ServiceWorkerRegistration.showNotification()
+      if (navigator.serviceWorker && navigator.serviceWorker.ready) {
+        navigator.serviceWorker.ready
+          .then((reg) => reg.showNotification(title, opts))
+          .catch(() => {});
+      }
+      return {
+        close() {},
+        addEventListener() {},
+        removeEventListener() {},
+      };
+    }
+  }
+  RayeNotification.prototype = NativeNotification.prototype;
+  Object.defineProperty(RayeNotification, "permission", {
+    get() { return NativeNotification.permission; },
+  });
+  RayeNotification.requestPermission = function (cb) {
+    return NativeNotification.requestPermission(cb);
+  };
+  try {
+    window.Notification = RayeNotification;
+  } catch { /* ignore */ }
+})();

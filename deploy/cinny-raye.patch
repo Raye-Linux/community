@@ -51,6 +51,137 @@ index 2942a83..d4d03da 100644
          mentionData.room = true;
        }
  
+diff --git a/src/app/components/message/FileHeader.tsx b/src/app/components/message/FileHeader.tsx
+index 2ffc9ec..f9963f4 100644
+--- a/src/app/components/message/FileHeader.tsx
++++ b/src/app/components/message/FileHeader.tsx
+@@ -33,9 +33,10 @@ export function FileDownloadButton({ filename, url, mimeType, encInfo }: FileDow
+         ? await downloadEncryptedMedia(mediaUrl, (encBuf) => decryptFile(encBuf, mimeType, encInfo))
+         : await downloadMedia(mediaUrl);
+ 
+-      const fileURL = URL.createObjectURL(fileContent);
+-      FileSaver.saveAs(fileURL, filename);
+-      return fileURL;
++      // Save the Blob itself: given a blob: URL string, FileSaver falls back to
++      // opening it in a new tab instead of a native download.
++      FileSaver.saveAs(fileContent, filename);
++      return filename;
+     }, [mx, url, useAuthentication, mimeType, encInfo, filename])
+   );
+ 
+@@ -58,25 +59,68 @@ export function FileDownloadButton({ filename, url, mimeType, encInfo }: FileDow
+   );
+ }
+ 
++const ARCHIVE_EXT = ['zip', 'tar', 'gz', 'tgz', 'xz', 'lz4', 'zst', 'bz2', '7z', 'rar', 'lzma'];
++const DISK_EXT = ['img', 'iso', 'raw', 'bin', 'qcow2', 'vhd', 'vmdk'];
++const TEXT_EXT = ['log', 'txt', 'conf', 'cfg', 'ini', 'json', 'yaml', 'yml', 'md', 'csv', 'xml', 'sh'];
++
++/** What a file is, from its name and type: icon, label and extension chain. */
++export function fileKind(name: string, mimeType: string): { icon: typeof Icons.File; label: string } {
++  const parts = name.toLowerCase().split('.').slice(1);
++  const last = parts[parts.length - 1] ?? '';
++  const inner = parts[parts.length - 2] ?? '';
++  const pack = ARCHIVE_EXT.includes(last) ? last.toUpperCase() : '';
++  if (DISK_EXT.includes(last) || (pack && DISK_EXT.includes(inner))) {
++    return { icon: Icons.Server, label: pack ? `Disk image · ${pack}` : 'Disk image' };
++  }
++  if (pack) return { icon: Icons.Category, label: `Archive · ${pack}` };
++  if (mimeType.startsWith('image/')) return { icon: Icons.Photo, label: 'Image' };
++  if (mimeType.startsWith('video/')) return { icon: Icons.Vlc, label: 'Video' };
++  if (mimeType.startsWith('audio/')) return { icon: Icons.VolumeHigh, label: 'Audio' };
++  if (last === 'log') return { icon: Icons.Terminal, label: 'Log' };
++  if (mimeType.startsWith('text/') || TEXT_EXT.includes(last)) return { icon: Icons.File, label: 'Text' };
++  if (mimeType === 'application/pdf') return { icon: Icons.File, label: 'PDF' };
++  return { icon: Icons.File, label: mimeTypeToExt(mimeType) || 'File' };
++}
++
++const formatSize = (bytes: number) => {
++  if (!bytes) return '';
++  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
++  const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
++  return `${(bytes / 1024 ** i).toFixed(i ? 1 : 0)} ${units[i]}`;
++};
++
+ export type FileHeaderProps = {
+   body: string;
+   mimeType: string;
++  size?: number;
+   after?: ReactNode;
+ };
+-export const FileHeader = as<'div', FileHeaderProps>(({ body, mimeType, after, ...props }, ref) => (
+-  <Box alignItems="Center" gap="200" grow="Yes" {...props} ref={ref}>
+-    <Box shrink="No">
+-      <Badge style={badgeStyles} variant="Secondary" radii="Pill">
+-        <Text size="O400" truncate>
+-          {mimeTypeToExt(mimeType)}
++/** Attachment card header, as in Discord: type icon, name, kind and size. */
++export const FileHeader = as<'div', FileHeaderProps>(({ body, mimeType, size, after, ...props }, ref) => {
++  const kind = fileKind(body, mimeType);
++  return (
++    <Box alignItems="Center" gap="200" grow="Yes" data-testid="file-card" {...props} ref={ref}>
++      <Box shrink="No" alignItems="Center" justifyContent="Center" style={{ width: toRem(36), height: toRem(36) }}>
++        <Icon size="300" src={kind.icon} />
++      </Box>
++      <Box grow="Yes" direction="Column" style={{ minWidth: 0 }}>
++        <Text size="T300" truncate title={body}>
++          {body}
+         </Text>
+-      </Badge>
++        <Box gap="100" alignItems="Center">
++          <Badge style={badgeStyles} variant="Secondary" radii="Pill">
++            <Text size="O400" truncate>
++              {kind.label}
++            </Text>
++          </Badge>
++          {size ? (
++            <Text size="T200" priority="300">
++              {formatSize(size)}
++            </Text>
++          ) : null}
++        </Box>
++      </Box>
++      {after}
+     </Box>
+-    <Box grow="Yes">
+-      <Text size="T300" truncate>
+-        {body}
+-      </Text>
+-    </Box>
+-    {after}
+-  </Box>
+-));
++  );
++});
+diff --git a/src/app/components/message/MsgTypeRenderers.tsx b/src/app/components/message/MsgTypeRenderers.tsx
+index abbf354..b985578 100644
+--- a/src/app/components/message/MsgTypeRenderers.tsx
++++ b/src/app/components/message/MsgTypeRenderers.tsx
+@@ -365,6 +365,7 @@ export function MFile({ content, renderFileContent, outlined }: MFileProps) {
+         <FileHeader
+           body={content.filename ?? content.body ?? 'Unnamed File'}
+           mimeType={fileInfo?.mimetype ?? FALLBACK_MIMETYPE}
++          size={fileInfo?.size}
+         />
+       </AttachmentHeader>
+       <AttachmentBox>
+diff --git a/src/app/components/message/content/FileContent.tsx b/src/app/components/message/content/FileContent.tsx
+index 7e127f2..e3e104e 100644
+--- a/src/app/components/message/content/FileContent.tsx
++++ b/src/app/components/message/content/FileContent.tsx
+@@ -261,9 +261,9 @@ export function DownloadFile({ body, mimeType, url, info, encInfo }: DownloadFil
+         ? await downloadEncryptedMedia(mediaUrl, (encBuf) => decryptFile(encBuf, mimeType, encInfo))
+         : await downloadMedia(mediaUrl);
+ 
+-      const fileURL = URL.createObjectURL(fileContent);
+-      FileSaver.saveAs(fileURL, body);
+-      return fileURL;
++      // The Blob itself: a blob: URL string makes FileSaver open a tab instead.
++      FileSaver.saveAs(fileContent, body);
++      return fileContent;
+     }, [mx, url, useAuthentication, mimeType, encInfo, body])
+   );
+ 
 diff --git a/src/app/components/room-intro/RoomIntro.tsx b/src/app/components/room-intro/RoomIntro.tsx
 index ce55099..cf107c3 100644
 --- a/src/app/components/room-intro/RoomIntro.tsx
@@ -3925,10 +4056,10 @@ index 0000000..85a7b82
 +export { t as rayeT } from './i18n';
 diff --git a/src/app/features/raye-voice/peerManager.ts b/src/app/features/raye-voice/peerManager.ts
 new file mode 100644
-index 0000000..12f98d6
+index 0000000..3c930f8
 --- /dev/null
 +++ b/src/app/features/raye-voice/peerManager.ts
-@@ -0,0 +1,280 @@
+@@ -0,0 +1,287 @@
 +import { tuneOpus } from './audioProcessor';
 +import { SenderAdapter } from './qualityAdapter';
 +
@@ -3988,6 +4119,8 @@ index 0000000..12f98d6
 +
 +  closed = false;
 +
++  private born = performance.now();
++
 +  constructor(public selfId: string, public peerId: string, config: RTCConfiguration, private hooks: Hooks) {
 +    this.polite = selfId < peerId;
 +    this.pc = new RTCPeerConnection(config);
@@ -4010,9 +4143,8 @@ index 0000000..12f98d6
 +    this.pc.onnegotiationneeded = async () => {
 +      try {
 +        this.makingOffer = true;
-+        const offer = await this.pc.createOffer();
-+        if (this.pc.signalingState !== 'stable') return;
-+        await this.pc.setLocalDescription({ type: 'offer', sdp: tuneOpus(offer.sdp || '', this.hooks.audioKbps()) });
++        // Implicit description: atomic, never a stale offer after a glare.
++        await this.pc.setLocalDescription();
 +        this.hooks.signal('offer', this.pc.localDescription);
 +      } catch {
 +        /* a later negotiation retries */
@@ -4055,10 +4187,11 @@ index 0000000..12f98d6
 +        const collision = type === 'offer' && (this.makingOffer || this.pc.signalingState !== 'stable');
 +        this.ignoreOffer = !this.polite && collision;
 +        if (this.ignoreOffer) return;
-+        await this.pc.setRemoteDescription(data);
++        // The Opus parameters of the remote description drive our encoder:
++        // DTX, in-band FEC and the channel's bitrate cap.
++        await this.pc.setRemoteDescription({ type, sdp: tuneOpus(data?.sdp || '', this.hooks.audioKbps()) });
 +        if (type === 'offer') {
-+          const answer = await this.pc.createAnswer();
-+          await this.pc.setLocalDescription({ type: 'answer', sdp: tuneOpus(answer.sdp || '', this.hooks.audioKbps()) });
++          await this.pc.setLocalDescription();
 +          this.hooks.signal('answer', this.pc.localDescription);
 +        }
 +      } else if (type === 'ice') {
@@ -4194,6 +4327,11 @@ index 0000000..12f98d6
 +    this.stats.limitation = limitation;
 +    this.stats.state = this.pc.connectionState;
 +    this.slots.forEach((s) => s.adapter?.observe(limitation, this.stats.lossPct));
++    // Watchdog: a link that never got going renegotiates with an ICE restart.
++    if ((this.pc.connectionState === 'new' || this.pc.connectionState === 'failed') && now - this.born > 8000) {
++      this.born = now;
++      this.pc.restartIce();
++    }
 +    return this.stats;
 +  }
 +
@@ -7756,10 +7894,71 @@ index 0000000..fed1f0d
 +
 +export const mobileDrawerAtom = atom<MobileDrawer>('none');
 diff --git a/src/client/initMatrix.ts b/src/client/initMatrix.ts
-index 498d4f7..7c401ee 100644
+index 498d4f7..f23e064 100644
 --- a/src/client/initMatrix.ts
 +++ b/src/client/initMatrix.ts
-@@ -63,7 +63,12 @@ export const logoutClient = async (mx: MatrixClient) => {
+@@ -11,7 +11,38 @@ type Session = {
+   deviceId: string;
+ };
+ 
++// The encryption store belongs to one Matrix device. A new login (new device)
++// with the old store left in IndexedDB makes initRustCrypto throw "the account
++// in the store doesn't match the account in the constructor".
++const STORE_OWNER = 'raye_store_owner';
++const STALE_RELOAD = 'raye_store_reset';
++
++const isStoreDb = (name?: string) =>
++  !!name && (name.startsWith('matrix-js-sdk:') || name === 'crypto-store' || name === 'web-sync-store');
++
++const dropStores = async (): Promise<void> => {
++  const dbs = (await window.indexedDB.databases?.()) ?? [];
++  await Promise.all(
++    dbs
++      .filter((db) => isStoreDb(db.name))
++      .map(
++        (db) =>
++          new Promise<void>((done) => {
++            const req = window.indexedDB.deleteDatabase(db.name as string);
++            req.onsuccess = () => done();
++            req.onerror = () => done();
++            req.onblocked = () => done();
++          })
++      )
++  );
++};
++
+ export const initClient = async (session: Session): Promise<MatrixClient> => {
++  const owner = `${session.userId}|${session.deviceId}`;
++  const previous = window.localStorage.getItem(STORE_OWNER);
++  if (previous && previous !== owner) await dropStores();
++  window.localStorage.setItem(STORE_OWNER, owner);
++
+   const indexedDBStore = new IndexedDBStore({
+     indexedDB: global.indexedDB,
+     localStorage: global.localStorage,
+@@ -33,7 +64,20 @@ export const initClient = async (session: Session): Promise<MatrixClient> => {
+   });
+ 
+   await indexedDBStore.startup();
+-  await mx.initRustCrypto();
++  try {
++    await mx.initRustCrypto();
++  } catch (e) {
++    // A store of another device (left by an older client without the owner
++    // mark): drop it once and reload, the open connections close with the page.
++    const mismatch = e instanceof Error && /doesn't match the account in the constructor/.test(e.message);
++    if (!mismatch || window.sessionStorage.getItem(STALE_RELOAD)) throw e;
++    window.sessionStorage.setItem(STALE_RELOAD, '1');
++    mx.stopClient();
++    await dropStores();
++    window.location.reload();
++    return new Promise<MatrixClient>(() => undefined);
++  }
++  window.sessionStorage.removeItem(STALE_RELOAD);
+ 
+   mx.setMaxListeners(50);
+ 
+@@ -63,7 +107,12 @@ export const logoutClient = async (mx: MatrixClient) => {
    }
    await mx.clearStores();
    window.localStorage.clear();

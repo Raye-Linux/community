@@ -51,6 +51,11 @@ fn retention() -> Duration {
 }
 const MAX_OPEN_RESERVATIONS: i64 = 20;
 
+/// Bytes the attachment store may hold (`RAYE_MEDIA_STORAGE_CAP_BYTES`, e.g. 1.3 TB of the 2 TB volume).
+fn storage_cap() -> Option<i64> {
+    std::env::var("RAYE_MEDIA_STORAGE_CAP_BYTES").ok().and_then(|s| s.parse().ok()).filter(|n: &i64| *n > 0)
+}
+
 /// Bytes counting against the quota: live objects and unexpired reservations.
 const USED: &str = "SELECT coalesce(sum(bytes), 0)::bigint FROM media_objects
     WHERE owner = $1 AND (state = 'live' OR (state = 'reserved' AND expires_at > now()))";
@@ -92,6 +97,20 @@ pub async fn reserve(State(app): State<Shared>, Member(v): Member, Json(r): Json
     let used: i64 = sqlx::query_scalar(USED).bind(v.account_id).fetch_one(&mut *tx).await?;
     if (used + r.bytes) as u64 > limits.storage_quota_bytes {
         return Err(Error::Conflict("quota_exceeded"));
+    }
+    // Capacity: everything on disk or about to be, including objects deleted but
+    // not purged yet (their space is not back until the homeserver removes them).
+    // Near capacity, uploads are refused; stored files are never evicted for room.
+    if let Some(cap) = storage_cap() {
+        let held: i64 = sqlx::query_scalar(
+            "SELECT coalesce(sum(bytes), 0)::bigint FROM media_objects
+             WHERE state IN ('live', 'deleted') OR (state = 'reserved' AND expires_at > now())",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        if held + r.bytes > cap {
+            return Err(Error::Conflict("storage_full"));
+        }
     }
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO media_objects (owner, bytes, state, expires_at) VALUES ($1, $2, 'reserved', now() + $3) RETURNING id",
@@ -296,4 +315,72 @@ pub async fn executor_accessible(
     let mxc = q.get("mxc").ok_or(Error::Bad("mxc"))?;
     // 403, not 410: nginx auth_request only understands 2xx, 401 and 403.
     Ok(if accessible(&app, mxc).await? { StatusCode::NO_CONTENT } else { StatusCode::FORBIDDEN })
+}
+
+/// Physical purge through the homeserver's admin room (`!admin media delete --mxc`),
+/// the supported Tuwunel mechanism: it removes the file and its metadata. An object
+/// is marked `purged` only once a download of it returns 404.
+pub async fn purge_pass(app: &Shared) -> Result<usize> {
+    let Some(token) = app.config.matrix_admin_token.clone() else { return Ok(0) };
+    collect(app).await?;
+    let pending: Vec<String> = sqlx::query_scalar("SELECT mxc FROM media_objects WHERE state = 'deleted' ORDER BY deleted_at LIMIT 50")
+        .fetch_all(&app.db)
+        .await?;
+    if pending.is_empty() {
+        return Ok(0);
+    }
+    let hs = app.config.matrix_homeserver.as_str();
+    let req = crate::calls::mx_admin_req;
+    let alias = format!("#admins:{}", app.config.matrix_domain);
+    let room = req(hs, &token, "GET", &format!("/_matrix/client/v3/directory/room/{}", urlencoding(&alias)), None)
+        .await
+        .map_err(Error::Internal)?["room_id"]
+        .as_str()
+        .ok_or_else(|| Error::Internal("admin room not found".into()))?
+        .to_owned();
+    let mut done = Vec::new();
+    for mxc in pending {
+        let Some((server, id)) = mxc.strip_prefix("mxc://").and_then(|r| r.split_once('/')) else { continue };
+        let txn = uuid::Uuid::new_v4().simple().to_string();
+        let body = json!({"msgtype": "m.text", "body": format!("!admin media delete --mxc {mxc}")});
+        if req(hs, &token, "PUT", &format!("/_matrix/client/v3/rooms/{}/send/m.room.message/{txn}", urlencoding(&room)), Some(body)).await.is_err() {
+            continue;
+        }
+        // The command runs asynchronously; confirm before recording the purge.
+        for _ in 0..10 {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            match req(hs, &token, "GET", &format!("/_matrix/client/v1/media/download/{server}/{id}"), None).await {
+                Err(e) if e.starts_with("HTTP 404") => {
+                    done.push(mxc.clone());
+                    break;
+                }
+                // A media download is not JSON: success means still there.
+                _ => {}
+            }
+        }
+    }
+    sqlx::query("UPDATE media_objects SET state = 'purged' WHERE state = 'deleted' AND mxc = ANY($1)")
+        .bind(&done)
+        .execute(&app.db)
+        .await?;
+    Ok(done.len())
+}
+
+fn urlencoding(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+/// Runs a collection and purge pass every `RAYE_MEDIA_PURGE_SECONDS` (300).
+pub fn spawn_purge_loop(app: Shared) {
+    let every = std::env::var("RAYE_MEDIA_PURGE_SECONDS").ok().and_then(|s| s.parse().ok()).filter(|n: &u64| *n >= 10).unwrap_or(300);
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(every)).await;
+            match purge_pass(&app).await {
+                Ok(n) if n > 0 => tracing::info!(purged = n, "media purge"),
+                Ok(_) => {}
+                Err(e) => tracing::warn!(error = ?e, "media purge failed"),
+            }
+        }
+    });
 }

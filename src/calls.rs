@@ -1214,7 +1214,7 @@ async fn ensure_encrypted(hs: &str, token: &str, room_id: &str) {
     }
 }
 
-async fn mx_admin_req(hs: &str, token: &str, method: &str, path: &str, body: Option<Value>) -> std::result::Result<Value, String> {
+pub(crate) async fn mx_admin_req(hs: &str, token: &str, method: &str, path: &str, body: Option<Value>) -> std::result::Result<Value, String> {
     let url = format!("{}{}", hs.trim_end_matches('/'), path);
     let method = method.to_owned();
     let token = token.to_owned();

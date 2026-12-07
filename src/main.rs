@@ -28,6 +28,7 @@ async fn main() {
     MIGRATOR.run(&db).await.expect("migrations");
     let listen = config.listen;
     let state = AppState::new(db, config);
+    raye_community::media::spawn_purge_loop(state.clone());
     let listener = tokio::net::TcpListener::bind(listen).await.expect("listen");
     tracing::info!(%listen, "raye-community listening");
     axum::serve(listener, router(state).into_make_service_with_connect_info::<SocketAddr>())

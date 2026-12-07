@@ -1,0 +1,18 @@
+[Unit]
+Description=Auto-post new Raye Linux YouTube videos to Matrix #videos
+After=network-online.target tuwunel.service
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+StateDirectory=raye-matrix-videos
+StateDirectoryMode=0700
+Environment=RAYE_YOUTUBE_CHANNEL_ID=UCRhAhrvQ6_uqSi2etAoO6zQ
+Environment=RAYE_MATRIX_HOMESERVER=http://127.0.0.1:8008
+Environment=RAYE_MATRIX_DOMAIN=rayelinux.com
+LoadCredential=matrix-staff-token:/etc/raye-community/matrix-staff-token
+ExecStart=/usr/bin/python3 -E -s -B /opt/raye/community/tools/matrix-videos-sync.py
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes

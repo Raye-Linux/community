@@ -102,7 +102,7 @@ index 8601c36..f1806e4 100644
      []
    );
 diff --git a/src/app/features/room/MembersDrawer.tsx b/src/app/features/room/MembersDrawer.tsx
-index d920507..c441b13 100644
+index d920507..5b1e842 100644
 --- a/src/app/features/room/MembersDrawer.tsx
 +++ b/src/app/features/room/MembersDrawer.tsx
 @@ -70,9 +70,16 @@ function MemberDrawerHeader({ room }: MemberDrawerHeaderProps) {
@@ -115,7 +115,7 @@ index d920507..c441b13 100644
 +          {(() => {
 +            const rawCount = room.getJoinedMemberCount();
 +            const sysCount = room.getJoinedMembers().filter((m) => m.userId.startsWith('@raye-admin:') || m.userId.startsWith('@provisioner:')).length;
-+            const visibleCount = Math.max(0, rawCount - (hasSystemAdmin ? 1 : 0));
++            const visibleCount = Math.max(0, rawCount - sysCount);
 +            return (
 +              <Text title={`${visibleCount} Members`} size="H5" truncate>
 +                {`${millify(visibleCount)} Members`}
@@ -207,17 +207,17 @@ index d920507..c441b13 100644
      count: PLTagOrRoomMember.length,
 diff --git a/src/app/features/room/RayeChannelBanner.tsx b/src/app/features/room/RayeChannelBanner.tsx
 new file mode 100644
-index 0000000..32a0984
+index 0000000..821e14c
 --- /dev/null
 +++ b/src/app/features/room/RayeChannelBanner.tsx
-@@ -0,0 +1,181 @@
-+import React, { useState } from 'react';
-+import { Box, Button, Input, Text, config, toRem } from 'folds';
-+import { Room } from 'matrix-js-sdk';
+@@ -0,0 +1,316 @@
++import React, { useMemo, useState } from 'react';
++import { Badge, Box, Button, Input, Text, config, toRem } from 'folds';
++import { EventType, Room } from 'matrix-js-sdk';
 +import { useMatrixClient } from '../../hooks/useMatrixClient';
 +import RayeLogo from '../../../../public/raye-logo.png';
 +
-+const CATEGORIES = [
++const TICKET_CATEGORIES = [
 +  { id: 'help', label: 'Help' },
 +  { id: 'bug', label: 'Bug Report' },
 +  { id: 'appeal', label: 'Appeal' },
@@ -225,20 +225,81 @@ index 0000000..32a0984
 +  { id: 'press', label: 'Press' },
 +];
 +
++const FORUM_CONFIG: Record<string, { title: string; subtitle: string; tags: string[]; placeholder: string }> = {
++  '#help:': {
++    title: 'Help Forum',
++    subtitle: 'Browse questions or start a new post — Raye Assistant (AI) and the community reply in threads.',
++    tags: ['General', 'Hardware', 'NVIDIA/GPU', 'Install', 'Windows Apps', 'Network'],
++    placeholder: 'Question title (e.g. Wi-Fi adapter not detected after install)…',
++  },
++  '#bugs:': {
++    title: 'Bug Reports Forum',
++    subtitle: 'Report bugs with steps to reproduce, expected vs actual behavior, and screenshots.',
++    tags: ['Desktop', 'Settings', 'Store', 'Installer', 'Gaming', 'Audio/Display'],
++    placeholder: 'Bug summary (e.g. Display resets to 60 Hz after reboot)…',
++  },
++  '#ideas:': {
++    title: 'Ideas & Suggestions Forum',
++    subtitle: 'Share your feature ideas for Raye Linux — community ideas come first on the roadmap!',
++    tags: ['UI/UX', 'Feature', 'Performance', 'Gaming', 'Community'],
++    placeholder: 'Idea title (e.g. Add compact taskbar mode)…',
++  },
++  '#game-optimization-requests:': {
++    title: 'Game Optimization Requests',
++    subtitle: 'Request a Windows game or app to be optimized for Raye Linux. Search existing posts first.',
++    tags: ['Steam', 'Epic/EA', 'Anti-Cheat', 'Windows App', 'Performance'],
++    placeholder: 'Game or app name (e.g. Valorant / Adobe Photoshop)…',
++  },
++};
++
 +export function RayeChannelBanner({ room }: { room: Room }) {
 +  const mx = useMatrixClient();
 +  const alias = (room.getCanonicalAlias() || '').toLowerCase();
 +  const isSupport = alias.startsWith('#support:');
-+  const isHelp = alias.startsWith('#help:');
++  const forumKey = Object.keys(FORUM_CONFIG).find((k) => alias.startsWith(k));
++  const forum = forumKey ? FORUM_CONFIG[forumKey] : null;
 +
 +  const [open, setOpen] = useState(false);
++  const [showPosts, setShowPosts] = useState(true);
++  const [search, setSearch] = useState('');
 +  const [category, setCategory] = useState('help');
++  const [selectedTag, setSelectedTag] = useState('');
 +  const [title, setTitle] = useState('');
 +  const [details, setDetails] = useState('');
 +  const [sending, setSending] = useState(false);
 +  const [notice, setNotice] = useState('');
 +
-+  if (!isSupport && !isHelp) return null;
++  const forumPosts = useMemo(() => {
++    if (!forum) return [];
++    const events = room.getLiveTimeline().getEvents();
++    const posts: Array<{ id: string; title: string; preview: string; author: string; ts: number }> = [];
++    for (let i = events.length - 1; i >= 0; i -= 1) {
++      const ev = events[i];
++      if (ev.getType() !== EventType.RoomMessage || ev.isRedacted()) continue;
++      const content = ev.getContent();
++      if (content['m.relates_to']) continue; // replies/threads stay inside their post
++      const body = typeof content.body === 'string' ? content.body.trim() : '';
++      if (!body || body.startsWith('!')) continue;
++      const lines = body.split('\n').filter((l) => l.trim());
++      const firstLine = (lines[0] || '').replace(/^\*\*|\*\*$/g, '').slice(0, 90);
++      const preview = lines.slice(1).join(' ').slice(0, 120);
++      const sender = ev.getSender() || '';
++      const member = room.getMember(sender);
++      posts.push({
++        id: ev.getId() || String(i),
++        title: firstLine,
++        preview,
++        author: member?.name || sender.split(':')[0].replace(/^@raye-/, ''),
++        ts: ev.getTs(),
++      });
++      if (posts.length >= 25) break;
++    }
++    const q = search.trim().toLowerCase();
++    if (!q) return posts.slice(0, 6);
++    return posts.filter((p) => p.title.toLowerCase().includes(q) || p.preview.toLowerCase().includes(q)).slice(0, 8);
++  }, [forum, room, search, sending]);
++
++  if (!isSupport && !forum) return null;
 +
 +  const submitTicket = async () => {
 +    const subj = title.trim();
@@ -257,21 +318,23 @@ index 0000000..32a0984
 +    }
 +  };
 +
-+  const submitHelpPost = async () => {
++  const submitForumPost = async () => {
 +    const subj = title.trim();
 +    const body = details.trim();
 +    if (!subj || sending) return;
 +    setSending(true);
 +    setNotice('');
 +    try {
-+      const text = body ? `**${subj}**\n\n${body}` : `**${subj}**`;
++      const prefix = selectedTag ? `[${selectedTag}] ` : '';
++      const text = body ? `**${prefix}${subj}**\n\n${body}` : `**${prefix}${subj}**`;
 +      await mx.sendTextMessage(room.roomId, text);
 +      setTitle('');
 +      setDetails('');
++      setSelectedTag('');
 +      setOpen(false);
-+      setNotice('Help post created! Raye Assistant and the community will reply in a thread.');
++      setNotice('Post created! Replies will appear in the thread below.');
 +    } catch {
-+      setNotice('Could not create help post. Please try again.');
++      setNotice('Could not create post. Please try again.');
 +    } finally {
 +      setSending(false);
 +    }
@@ -285,7 +348,7 @@ index 0000000..32a0984
 +        margin: `${config.space.S200} ${config.space.S400} 0`,
 +        padding: config.space.S300,
 +        borderRadius: config.radii.R400,
-+        background: 'rgba(123, 60, 255, 0.10)',
++        background: 'rgba(123, 60, 255, 0.09)',
 +        border: '1px solid rgba(168, 123, 255, 0.28)',
 +      }}
 +    >
@@ -293,24 +356,38 @@ index 0000000..32a0984
 +        <Box alignItems="Center" gap="200">
 +          <img src={RayeLogo} alt="Raye" width="32" height="32" style={{ borderRadius: toRem(8) }} />
 +          <Box direction="Column" gap="50">
-+            <Text size="H5">{isSupport ? 'Raye Support Tickets' : 'Raye Help Forum'}</Text>
++            <Box alignItems="Center" gap="200">
++              <Text size="H5">{isSupport ? 'Raye Support Tickets' : forum?.title}</Text>
++              {forum && (
++                <Badge size="300" variant="Primary" fill="Soft" radii="Pill">
++                  <Text size="L400">Forum</Text>
++                </Badge>
++              )}
++            </Box>
 +            <Text size="T200" priority="300">
 +              {isSupport
 +                ? 'Need private assistance from the Raye Team? Click below to open a private ticket.'
-+                : 'Post your question below — Raye Assistant (AI) and the community reply in threads.'}
++                : forum?.subtitle}
 +            </Text>
 +          </Box>
 +        </Box>
-+        <Button
-+          size="300"
-+          variant="Primary"
-+          onClick={() => {
-+            setOpen((v) => !v);
-+            setNotice('');
-+          }}
-+        >
-+          <Text size="B300">{open ? 'Close' : isSupport ? 'Create a Ticket' : 'New Help Post'}</Text>
-+        </Button>
++        <Box gap="200" alignItems="Center">
++          {forum && (
++            <Button size="300" variant="SurfaceVariant" fill="Soft" onClick={() => setShowPosts((v) => !v)}>
++              <Text size="B300">{showPosts ? 'Hide Posts' : 'Show Posts'}</Text>
++            </Button>
++          )}
++          <Button
++            size="300"
++            variant="Primary"
++            onClick={() => {
++              setOpen((v) => !v);
++              setNotice('');
++            }}
++          >
++            <Text size="B300">{open ? 'Close' : isSupport ? 'Create a Ticket' : '+ New Post'}</Text>
++          </Button>
++        </Box>
 +      </Box>
 +
 +      {notice && (
@@ -322,7 +399,7 @@ index 0000000..32a0984
 +      {open && isSupport && (
 +        <Box direction="Column" gap="200" style={{ paddingTop: config.space.S100 }}>
 +          <Box gap="100" wrap="Wrap">
-+            {CATEGORIES.map((c) => (
++            {TICKET_CATEGORIES.map((c) => (
 +              <Button
 +                key={c.id}
 +                size="300"
@@ -358,12 +435,25 @@ index 0000000..32a0984
 +        </Box>
 +      )}
 +
-+      {open && isHelp && (
++      {open && forum && (
 +        <Box direction="Column" gap="200" style={{ paddingTop: config.space.S100 }}>
++          <Box gap="100" wrap="Wrap">
++            {forum.tags.map((tag) => (
++              <Button
++                key={tag}
++                size="300"
++                variant={selectedTag === tag ? 'Primary' : 'SurfaceVariant'}
++                fill={selectedTag === tag ? 'Soft' : 'None'}
++                onClick={() => setSelectedTag((cur) => (cur === tag ? '' : tag))}
++              >
++                <Text size="B300">{tag}</Text>
++              </Button>
++            ))}
++          </Box>
 +          <Input
 +            size="300"
 +            variant="SurfaceVariant"
-+            placeholder="Question title (e.g. How do I enable NVIDIA drivers on Raye Linux?)"
++            placeholder={forum.placeholder}
 +            value={title}
 +            maxLength={140}
 +            onChange={(e) => setTitle(e.target.value)}
@@ -371,43 +461,89 @@ index 0000000..32a0984
 +          <Input
 +            size="300"
 +            variant="SurfaceVariant"
-+            placeholder="Details: what you tried, hardware, Raye version…"
++            placeholder="Details: steps, hardware, Raye version…"
 +            value={details}
-+            maxLength={600}
++            maxLength={800}
 +            onChange={(e) => setDetails(e.target.value)}
 +            onKeyDown={(e) => {
 +              if (e.key === 'Enter') {
 +                e.preventDefault();
-+                submitHelpPost();
++                submitForumPost();
 +              }
 +            }}
 +          />
 +          <Box justifyContent="End">
-+            <Button size="300" variant="Primary" disabled={sending || !title.trim()} onClick={submitHelpPost}>
-+              <Text size="B300">{sending ? 'Posting…' : 'Post Question'}</Text>
++            <Button size="300" variant="Primary" disabled={sending || !title.trim()} onClick={submitForumPost}>
++              <Text size="B300">{sending ? 'Posting…' : 'Create Forum Post'}</Text>
 +            </Button>
 +          </Box>
++        </Box>
++      )}
++
++      {forum && showPosts && !open && (
++        <Box direction="Column" gap="100" style={{ paddingTop: config.space.S100 }}>
++          <Input
++            size="300"
++            variant="SurfaceVariant"
++            placeholder={`Search ${forum.title.toLowerCase()}…`}
++            value={search}
++            onChange={(e) => setSearch(e.target.value)}
++          />
++          {forumPosts.length > 0 && (
++            <Box
++              style={{
++                display: 'grid',
++                gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))',
++                gap: config.space.S200,
++                maxHeight: toRem(170),
++                overflowY: 'auto',
++              }}
++            >
++              {forumPosts.map((post) => (
++                <Box
++                  key={post.id}
++                  direction="Column"
++                  gap="50"
++                  style={{
++                    padding: config.space.S200,
++                    borderRadius: config.radii.R300,
++                    background: 'rgba(255, 255, 255, 0.04)',
++                    border: '1px solid rgba(255, 255, 255, 0.08)',
++                  }}
++                >
++                  <Text size="H6" truncate>{post.title}</Text>
++                  {post.preview && (
++                    <Text size="T200" priority="300" truncate>{post.preview}</Text>
++                  )}
++                  <Text size="T200" priority="200">
++                    {post.author} · {new Date(post.ts).toLocaleDateString()}
++                  </Text>
++                </Box>
++              ))}
++            </Box>
++          )}
 +        </Box>
 +      )}
 +    </Box>
 +  );
 +}
 diff --git a/src/app/features/room/RoomTimeline.tsx b/src/app/features/room/RoomTimeline.tsx
-index c533528..5672e7b 100644
+index c533528..b540b53 100644
 --- a/src/app/features/room/RoomTimeline.tsx
 +++ b/src/app/features/room/RoomTimeline.tsx
-@@ -438,8 +438,8 @@ export function RoomTimeline({ room, eventId, roomInputRef, editor }: RoomTimeli
+@@ -438,8 +438,9 @@ export function RoomTimeline({ room, eventId, roomInputRef, editor }: RoomTimeli
    const [messageSpacing] = useSetting(settingsAtom, 'messageSpacing');
    const [legacyUsernameColor] = useSetting(settingsAtom, 'legacyUsernameColor');
    const direct = useIsDirectRoom();
 -  const [hideMembershipEvents] = useSetting(settingsAtom, 'hideMembershipEvents');
 -  const [hideNickAvatarEvents] = useSetting(settingsAtom, 'hideNickAvatarEvents');
-+  const hideMembershipEvents = true;
++  const isWelcomeRoom = (room.getCanonicalAlias() || '').toLowerCase().startsWith('#welcome:');
++  const hideMembershipEvents = !isWelcomeRoom;
 +  const hideNickAvatarEvents = true;
    const [mediaAutoLoad] = useSetting(settingsAtom, 'mediaAutoLoad');
    const [urlPreview] = useSetting(settingsAtom, 'urlPreview');
    const [encUrlPreview] = useSetting(settingsAtom, 'encUrlPreview');
-@@ -1656,9 +1656,10 @@ export function RoomTimeline({ room, eventId, roomInputRef, editor }: RoomTimeli
+@@ -1656,9 +1657,10 @@ export function RoomTimeline({ room, eventId, roomInputRef, editor }: RoomTimeli
        prevEvent.getType() === mEvent.getType() &&
        minuteDifference(prevEvent.getTs(), mEvent.getTs()) < 2;
  
@@ -415,7 +551,7 @@ index c533528..5672e7b 100644
 -      ? null
 -      : renderMatrixEvent(
 +    const eventJSX =
-+      reactionOrEditEvent(mEvent) || typeof mEvent.getStateKey() === 'string'
++      reactionOrEditEvent(mEvent) || (typeof mEvent.getStateKey() === 'string' && !(isWelcomeRoom && mEvent.getType() === StateEvent.RoomMember && mEvent.getContent()?.membership === 'join'))
 +        ? null
 +        : renderMatrixEvent(
            mEvent.getType(),

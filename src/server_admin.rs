@@ -228,6 +228,17 @@ async fn mx_req(
 }
 
 async fn require_server_admin(app: &Shared, v: &crate::auth::Viewer) -> Result<String> {
+    if !is_server_admin(app, v).await {
+        return Err(Error::Forbidden);
+    }
+    app.config
+        .matrix_admin_token
+        .clone()
+        .ok_or(Error::NotFound)
+}
+
+/// Raye staff on the account side, or an administrator role on this server.
+pub async fn is_server_admin(app: &Shared, v: &crate::auth::Viewer) -> bool {
     let is_account_admin = v.role == Role::Staff
         || v.badges.iter().any(|b| b == "admin" || b == "raye-team");
     let is_db_admin: bool = sqlx::query_scalar(
@@ -242,14 +253,7 @@ async fn require_server_admin(app: &Shared, v: &crate::auth::Viewer) -> Result<S
     .fetch_one(&app.db)
     .await
     .unwrap_or(false);
-
-    if !is_account_admin && !is_db_admin {
-        return Err(Error::Forbidden);
-    }
-    app.config
-        .matrix_admin_token
-        .clone()
-        .ok_or(Error::NotFound)
+    is_account_admin || is_db_admin
 }
 
 async fn load_roles(app: &Shared) -> Result<Vec<ServerRole>> {

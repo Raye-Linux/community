@@ -382,6 +382,8 @@ pub async fn call_ws(
     }
     let room_id = q.room.trim().to_owned();
     let access = authorize(&app, &v, &room_id).await?;
+    // The person's plan caps the stream quality the channel allows.
+    let plan_quality = crate::entitlements::of(&app, v.account_id).await?.limits.max_stream_quality;
     {
         let guard = app.calls.rooms.lock().unwrap();
         if guard.get(&room_id).is_some_and(|rc| room_full(rc, v.account_id, &access)) {
@@ -391,7 +393,7 @@ pub async fn call_ws(
     let resume = q.resume.filter(|r| r.len() <= 80);
     Ok(ws
         .max_message_size(128 * 1024)
-        .on_upgrade(move |socket| run_call_ws(app, room_id, v, access, resume, socket)))
+        .on_upgrade(move |socket| run_call_ws(app, room_id, v, access, resume, plan_quality, socket)))
 }
 
 fn count_out(app: &Shared, v: &Value) -> String {
@@ -401,7 +403,7 @@ fn count_out(app: &Shared, v: &Value) -> String {
     s
 }
 
-async fn run_call_ws(app: Shared, room_id: String, v: Viewer, access: Access, resume: Option<String>, socket: WebSocket) {
+async fn run_call_ws(app: Shared, room_id: String, v: Viewer, access: Access, resume: Option<String>, plan_quality: String, socket: WebSocket) {
     let (tx_chan, mut rx_chan) = mpsc::unbounded_channel::<Out>();
     let flags = app.calls.server_flags.lock().unwrap().get(&v.account_id).copied().unwrap_or((false, false));
     let mut kicked: Vec<mpsc::UnboundedSender<Out>> = vec![];
@@ -485,7 +487,7 @@ async fn run_call_ws(app: Shared, room_id: String, v: Viewer, access: Access, re
                 "perms": access.perms,
                 "limits": {
                     "max_bitrate_kbps": meta.map_or(96, |m| m.max_bitrate_kbps),
-                    "max_video_quality": meta.map_or("1080p60", |m| m.max_video_quality.as_str()),
+                    "max_video_quality": crate::entitlements::cap_quality(meta.map_or("1080p60", |m| m.max_video_quality.as_str()), &plan_quality),
                     "user_limit": meta.map_or(0, |m| m.user_limit),
                 },
             });

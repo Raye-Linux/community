@@ -317,6 +317,7 @@ pub async fn exchange(
     .bind(avatar_etag)
     .execute(&app.db)
     .await?;
+    crate::entitlements::award_launch_badges(&app, t.sub).await?;
     let token = random_token();
     sqlx::query("DELETE FROM sessions WHERE expires_at < now()").execute(&app.db).await?;
     sqlx::query(

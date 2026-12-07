@@ -5,6 +5,7 @@ pub mod auth;
 pub mod calls;
 pub mod chat;
 pub mod config;
+pub mod entitlements;
 pub mod error;
 pub mod friends;
 pub mod hub;
@@ -126,6 +127,19 @@ pub fn router(state: Shared) -> Router {
         .route("/api/auth/ticket", post(auth::exchange))
         .route("/api/auth/signout", post(auth::signout))
         .route("/api/me", get(auth::me))
+        .route("/api/me/entitlements", get(entitlements::mine))
+        .route("/api/me/badges/{badge}", put(entitlements::set_display))
+        .route("/api/me/sparks", get(entitlements::my_sparks))
+        .route("/api/badges", get(entitlements::catalog))
+        .route("/api/badges/by-mxid/{mxid}", get(entitlements::of_mxid))
+        .route("/api/users/{id}/badges", get(entitlements::of_user))
+        .route("/api/sparks", post(entitlements::give))
+        .route("/api/sparks/{id}", delete(entitlements::take_back))
+        .route("/api/communities/{id}/sparks", get(entitlements::community))
+        .route("/api/admin/communities/{id}", put(entitlements::put_community))
+        .route("/api/admin/accounts/{id}/badges", post(entitlements::award))
+        .route("/api/admin/accounts/{id}/badges/{badge}", delete(entitlements::revoke))
+        .route("/api/admin/accounts/{id}/plus", post(entitlements::grant_plus).delete(entitlements::revoke_plus))
         .route("/api/stats", get(matrix::stats))
         .route("/api/ws", get(ws::upgrade))
         .route("/api/channels", get(chat::channels).post(chat::create_channel))

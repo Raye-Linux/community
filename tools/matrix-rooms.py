@@ -664,7 +664,17 @@ def sync(matrix, lock_session, only_localpart=None):
                 pass
 
     # Also keep custom channels created via Server Settings synced with dynamic_tags & global roles
-    for room in sorted(joined - seen_rooms):
+    dm_room_ids = set()
+    try:
+        dm_raw = subprocess.check_output(
+            [*psql_args(), "-c", "SELECT coalesce(json_agg(room_id), '[]'::json) FROM dm_rooms"],
+            text=True, stderr=subprocess.DEVNULL,
+        )
+        dm_room_ids = set(json.loads(dm_raw))
+    except Exception:
+        pass
+
+    for room in sorted(joined - seen_rooms - dm_room_ids):
         try:
             rname = (matrix.state(room, "m.room.name", missing=True) or {}).get("name", "")
             if "Admin Room" in rname:

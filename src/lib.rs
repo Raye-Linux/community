@@ -2,6 +2,7 @@
 //! moderation and friends, signed in with the Raye account.
 
 pub mod auth;
+pub mod calls;
 pub mod chat;
 pub mod config;
 pub mod error;
@@ -38,13 +39,20 @@ pub struct AppState {
     pub config: Config,
     pub limits: ratelimit::Limits,
     pub hub: hub::Hub,
+    pub calls: calls::CallHub,
 }
 
 pub type Shared = Arc<AppState>;
 
 impl AppState {
     pub fn new(db: PgPool, config: Config) -> Shared {
-        Arc::new(AppState { db, config, limits: Default::default(), hub: Default::default() })
+        Arc::new(AppState {
+            db,
+            config,
+            limits: Default::default(),
+            hub: Default::default(),
+            calls: Default::default(),
+        })
     }
 }
 
@@ -80,7 +88,12 @@ pub fn router(state: Shared) -> Router {
             .route("/api/server/members/{account_id}/roles", put(server_admin::set_member_roles))
             .route("/api/server/categories", post(server_admin::create_category))
             .route("/api/server/channels", post(server_admin::create_channel))
-            .route("/api/server/channels/{room_id}", put(server_admin::update_channel).delete(server_admin::delete_channel));
+            .route("/api/server/channels/{room_id}", put(server_admin::update_channel).delete(server_admin::delete_channel))
+            .route("/api/dm/members", get(calls::dm_members))
+            .route("/api/dm/list", get(calls::dm_list))
+            .route("/api/dm/open", post(calls::dm_open))
+            .route("/api/call/active", get(calls::active_calls))
+            .route("/api/call/ws", get(calls::call_ws));
     }
     routes
         .route("/api/auth/state", post(auth::issue_state))

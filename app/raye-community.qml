@@ -154,7 +154,7 @@ ApplicationWindow {
         settings.localContentCanAccessRemoteUrls: false
         settings.localContentCanAccessFileUrls: false
         settings.pluginsEnabled: false
-        settings.screenCaptureEnabled: false
+        settings.screenCaptureEnabled: true
         settings.playbackRequiresUserGesture: false
 
         onNavigationRequested: function (request) {
@@ -185,8 +185,13 @@ ApplicationWindow {
                 Qt.openUrlExternally(request.requestedUrl);
         }
         onPermissionRequested: function (permission) {
-            if (permission.permissionType === WebEnginePermission.Notifications
-                    && Nav.origin(permission.origin) === Nav.origin(win.home))
+            if (Nav.origin(permission.origin) === Nav.origin(win.home)
+                    && (permission.permissionType === WebEnginePermission.Notifications
+                        || permission.permissionType === WebEnginePermission.MediaAudioCapture
+                        || permission.permissionType === WebEnginePermission.MediaVideoCapture
+                        || permission.permissionType === WebEnginePermission.MediaAudioVideoCapture
+                        || permission.permissionType === WebEnginePermission.DesktopVideoCapture
+                        || permission.permissionType === WebEnginePermission.DesktopAudioVideoCapture))
                 permission.grant();
             else
                 permission.deny();

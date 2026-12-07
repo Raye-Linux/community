@@ -47,6 +47,7 @@ html = html.replace("</head>", """<link rel="icon" href="/cinny/raye-logo.png">
     </style>
     <script src="/cinny/matrix-entry.js"></script>
     <script src="/cinny/raye-server-settings.js" defer></script>
+    <script src="/cinny/raye-discord-suite.js" defer></script>
     </head>""")
 index.write_text(html)
 

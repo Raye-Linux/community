@@ -14,9 +14,11 @@ pub mod ratelimit;
 pub mod server_admin;
 pub mod text;
 pub mod ticket;
+pub mod topology;
 pub mod web;
 pub mod ws;
 
+use std::sync::atomic::AtomicI64;
 use std::sync::Arc;
 
 use axum::extract::{DefaultBodyLimit, Request, State};
@@ -40,18 +42,30 @@ pub struct AppState {
     pub limits: ratelimit::Limits,
     pub hub: hub::Hub,
     pub calls: calls::CallHub,
+    /// Verifies Matrix room membership before a member may join a call.
+    pub membership: Arc<dyn calls::MembershipOracle>,
+    /// Unix time of the last channel metadata refresh from Matrix.
+    pub meta_refreshed_at: AtomicI64,
 }
 
 pub type Shared = Arc<AppState>;
 
 impl AppState {
+    /// Production state: Matrix membership is checked against the homeserver
+    /// and refused when no admin token is configured (fails closed).
     pub fn new(db: PgPool, config: Config) -> Shared {
+        Self::with_membership(db, config, Arc::new(calls::MatrixMembership))
+    }
+
+    pub fn with_membership(db: PgPool, config: Config, membership: Arc<dyn calls::MembershipOracle>) -> Shared {
         Arc::new(AppState {
             db,
             config,
             limits: Default::default(),
             hub: Default::default(),
             calls: Default::default(),
+            membership,
+            meta_refreshed_at: AtomicI64::new(0),
         })
     }
 }
@@ -87,13 +101,25 @@ pub fn router(state: Shared) -> Router {
             .route("/api/server/roles/{id}", put(server_admin::update_role).delete(server_admin::delete_role))
             .route("/api/server/members/{account_id}/roles", put(server_admin::set_member_roles))
             .route("/api/server/categories", post(server_admin::create_category))
+            .route("/api/server/categories/{room_id}", put(server_admin::update_category).delete(server_admin::delete_category))
             .route("/api/server/channels", post(server_admin::create_channel))
+            .route("/api/server/channels/reorder", post(server_admin::reorder_channels))
             .route("/api/server/channels/{room_id}", put(server_admin::update_channel).delete(server_admin::delete_channel))
+            .route("/api/channels/meta", get(server_admin::channels_meta))
             .route("/api/dm/members", get(calls::dm_members))
             .route("/api/dm/list", get(calls::dm_list))
             .route("/api/dm/open", post(calls::dm_open))
+            .route("/api/dm/group", post(calls::dm_group))
+            .route("/api/dm/{room_id}/participants", post(calls::dm_add_participants))
             .route("/api/call/active", get(calls::active_calls))
-            .route("/api/call/ws", get(calls::call_ws));
+            .route("/api/call/ws", get(calls::call_ws))
+            .route("/api/call/ice", get(calls::ice))
+            .route("/api/call/metrics", get(calls::metrics))
+            .route("/api/call/moderate", post(calls::moderate))
+            .route("/api/call/ring", post(calls::ring))
+            .route("/api/call/respond", post(calls::respond))
+            .route("/api/call/history", get(calls::history))
+            .route("/api/call/history/ack", post(calls::history_ack));
     }
     routes
         .route("/api/auth/state", post(auth::issue_state))

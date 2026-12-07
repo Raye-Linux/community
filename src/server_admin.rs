@@ -43,6 +43,14 @@ pub struct ChannelOverride {
     pub role_id: String,
     pub allow_view: Option<bool>,
     pub allow_send: Option<bool>,
+    #[serde(default)]
+    pub allow_connect: Option<bool>,
+    #[serde(default)]
+    pub allow_speak: Option<bool>,
+    #[serde(default)]
+    pub allow_video: Option<bool>,
+    #[serde(default)]
+    pub allow_screen: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -56,6 +64,13 @@ pub struct ChannelEntry {
     pub is_private: bool,
     pub events_default: i64,
     pub overrides: Vec<ChannelOverride>,
+    pub channel_type: String,
+    pub position: i32,
+    pub user_limit: i32,
+    pub max_bitrate_kbps: i32,
+    pub max_video_quality: String,
+    pub allow_video: bool,
+    pub allow_screen: bool,
 }
 
 #[derive(Serialize)]
@@ -98,6 +113,15 @@ pub struct CreateChannelReq {
     pub events_default: i64,
     #[serde(default)]
     pub view_role_ids: Vec<String>,
+    /// "text" (default) or "voice".
+    #[serde(default)]
+    pub channel_type: Option<String>,
+    #[serde(default)]
+    pub user_limit: Option<i32>,
+    #[serde(default)]
+    pub max_bitrate_kbps: Option<i32>,
+    #[serde(default)]
+    pub max_video_quality: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -107,6 +131,13 @@ pub struct UpdateChannelReq {
     pub private: Option<bool>,
     pub events_default: Option<i64>,
     pub overrides: Option<Vec<ChannelOverrideInput>>,
+    /// Move under another category ("" or the root space id for uncategorized).
+    pub category_id: Option<String>,
+    pub user_limit: Option<i32>,
+    pub max_bitrate_kbps: Option<i32>,
+    pub max_video_quality: Option<String>,
+    pub allow_video: Option<bool>,
+    pub allow_screen: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -114,6 +145,14 @@ pub struct ChannelOverrideInput {
     pub role_id: String,
     pub allow_view: Option<bool>,
     pub allow_send: Option<bool>,
+    #[serde(default)]
+    pub allow_connect: Option<bool>,
+    #[serde(default)]
+    pub allow_speak: Option<bool>,
+    #[serde(default)]
+    pub allow_video: Option<bool>,
+    #[serde(default)]
+    pub allow_screen: Option<bool>,
 }
 
 fn pct(input: &str) -> String {
@@ -401,21 +440,9 @@ pub async fn get_state(State(app): State<Shared>, Member(v): Member) -> Result<J
         });
     }
 
-    // Load overrides
-    let ov_rows = sqlx::query_as::<_, (String, String, Option<bool>, Option<bool>)>(
-        "SELECT room_id, role_id, allow_view, allow_send FROM channel_overrides",
-    )
-    .fetch_all(&app.db)
-    .await?;
-    let mut ov_map: HashMap<String, Vec<ChannelOverride>> = HashMap::new();
-    for (room_id, role_id, allow_view, allow_send) in ov_rows {
-        ov_map.entry(room_id.clone()).or_default().push(ChannelOverride {
-            room_id,
-            role_id,
-            allow_view,
-            allow_send,
-        });
-    }
+    let mut ov_map = load_overrides(&app, None).await?;
+    let mut meta_map: HashMap<String, ChannelMeta> =
+        load_meta(&app).await?.into_iter().map(|m| (m.room_id.clone(), m)).collect();
 
     // Load live channels & categories from Tuwunel
     let hs = &app.config.matrix_homeserver;
@@ -483,7 +510,15 @@ pub async fn get_state(State(app): State<Shared>, Member(v): Member) -> Result<J
         .map(|(rid, alias, name, topic, is_space, is_private, events_default)| {
             let category_id = parent_of.get(&rid).cloned();
             let overrides = ov_map.remove(&rid).unwrap_or_default();
+            let meta = meta_map.remove(&rid).unwrap_or_else(|| ChannelMeta::new(&rid, if is_space { "category" } else { "text" }));
             ChannelEntry {
+                channel_type: meta.channel_type,
+                position: meta.position,
+                user_limit: meta.user_limit,
+                max_bitrate_kbps: meta.max_bitrate_kbps,
+                max_video_quality: meta.max_video_quality,
+                allow_video: meta.allow_video,
+                allow_screen: meta.allow_screen,
                 room_id: rid,
                 alias,
                 name,
@@ -496,7 +531,9 @@ pub async fn get_state(State(app): State<Shared>, Member(v): Member) -> Result<J
             }
         })
         .collect();
-    channels.sort_by(|a, b| b.is_space.cmp(&a.is_space).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    channels.sort_by(|a, b| {
+        b.is_space.cmp(&a.is_space).then(a.position.cmp(&b.position)).then(a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
 
     Ok(Json(ServerStateResponse { roles, members, channels }))
 }
@@ -738,158 +775,770 @@ pub async fn set_member_roles(
     Ok(Json(json!({ "ok": true, "role_ids": clean_ids, "effective_pl": eff_pl })))
 }
 
-pub async fn create_category(
-    State(app): State<Shared>,
-    Member(v): Member,
-    Json(req): Json<CreateCategoryReq>,
-) -> Result<Json<Value>> {
-    let token = require_server_admin(&app, &v).await?;
-    let name = req.name.trim();
-    if name.is_empty() || name.len() > 60 {
-        return Err(Error::Bad("invalid_name"));
-    }
-    let hs = &app.config.matrix_homeserver;
-    let domain = &app.config.matrix_domain;
-    let roles = load_roles(&app).await?;
-    let tags = build_tags_json(&roles);
-    let alias_local = format!("cat-{}", slugify(name));
+// --- Channel metadata, voice channels and computed permissions -----------------
 
-    let created = mx_req(
-        hs,
-        &token,
-        "POST",
-        "/_matrix/client/v3/createRoom",
-        Some(json!({
-            "name": name,
-            "room_alias_name": alias_local,
-            "preset": if req.private { "private_chat" } else { "public_chat" },
-            "visibility": if req.private { "private" } else { "public" },
-            "creation_content": { "type": "m.space" },
-            "initial_state": [
-                { "type": "in.cinny.room.power_level_tags", "state_key": "", "content": tags }
-            ]
-        })),
-    )
-    .await
-    .map_err(|_| Error::Bad("create_category_failed"))?;
+/// Matrix `RoomType.Call`: Cinny's `room.isCallRoom()` recognises it.
+pub const VOICE_ROOM_TYPE: &str = "org.matrix.msc3417.call";
+/// Voice limits mirrored into room state so any client can read them.
+pub const CHANNEL_META_EVENT: &str = "com.rayelinux.channel_meta";
+pub const VIDEO_QUALITIES: &[&str] = &["480p30", "720p30", "720p60", "1080p30", "1080p60", "1440p60", "4k30", "source"];
+/// Metadata older than this is refreshed from Matrix in the background.
+const META_REFRESH_SECS: i64 = 120;
 
-    let room_id = created.get("room_id").and_then(Value::as_str).unwrap_or("").to_owned();
-    // Attach under #raye-linux root space
-    if let Ok(root) = mx_req(
-        hs,
-        &token,
-        "GET",
-        &format!("/_matrix/client/v3/directory/room/{}", pct(&format!("#raye-linux:{domain}"))),
-        None,
-    )
-    .await
-    {
-        if let Some(root_id) = root.get("room_id").and_then(Value::as_str) {
-            let _ = mx_req(
-                hs,
-                &token,
-                "PUT",
-                &format!("/_matrix/client/v3/rooms/{}/state/m.space.child/{}", pct(root_id), pct(&room_id)),
-                Some(json!({ "via": [domain], "suggested": !req.private })),
-            )
-            .await;
-        }
-    }
-
-    Ok(Json(json!({ "ok": true, "room_id": room_id, "name": name })))
+#[derive(Clone, Debug, Serialize)]
+pub struct ChannelMeta {
+    pub room_id: String,
+    pub channel_type: String,
+    pub name: String,
+    pub is_private: bool,
+    pub category_id: Option<String>,
+    pub position: i32,
+    pub user_limit: i32,
+    pub max_bitrate_kbps: i32,
+    pub max_video_quality: String,
+    pub allow_video: bool,
+    pub allow_screen: bool,
 }
 
-pub async fn create_channel(
-    State(app): State<Shared>,
-    Member(v): Member,
-    Json(req): Json<CreateChannelReq>,
-) -> Result<Json<Value>> {
-    let token = require_server_admin(&app, &v).await?;
-    let name = req.name.trim();
-    if name.is_empty() || name.len() > 60 {
-        return Err(Error::Bad("invalid_name"));
+impl ChannelMeta {
+    pub fn new(room_id: &str, channel_type: &str) -> Self {
+        ChannelMeta {
+            room_id: room_id.to_owned(),
+            channel_type: channel_type.to_owned(),
+            name: String::new(),
+            is_private: false,
+            category_id: None,
+            position: 0,
+            user_limit: 0,
+            max_bitrate_kbps: 96,
+            max_video_quality: "1080p60".into(),
+            allow_video: true,
+            allow_screen: true,
+        }
     }
-    let hs = &app.config.matrix_homeserver;
-    let domain = &app.config.matrix_domain;
-    let roles = load_roles(&app).await?;
-    let tags = build_tags_json(&roles);
-    let alias_local = slugify(name);
+}
 
-    let created = mx_req(
-        hs,
-        &token,
-        "POST",
-        "/_matrix/client/v3/createRoom",
-        Some(json!({
-            "name": name,
-            "topic": req.topic.trim(),
-            "room_alias_name": alias_local,
-            "preset": if req.private { "private_chat" } else { "public_chat" },
-            "visibility": if req.private { "private" } else { "public" },
-            "power_level_content_override": {
-                "events_default": req.events_default,
-                "invite": 50,
-                "kick": 50,
-                "ban": 50,
-                "redact": 50,
-                "state_default": 50,
-            },
-            "initial_state": [
-                { "type": "in.cinny.room.power_level_tags", "state_key": "", "content": tags }
-            ]
-        })),
+type MetaRow = (String, String, String, bool, Option<String>, i32, i32, i32, String, bool, bool);
+const META_COLS: &str = "room_id, channel_type, name, is_private, category_id, position, user_limit, max_bitrate_kbps, max_video_quality, allow_video, allow_screen";
+
+fn meta_of(r: MetaRow) -> ChannelMeta {
+    ChannelMeta {
+        room_id: r.0,
+        channel_type: r.1,
+        name: r.2,
+        is_private: r.3,
+        category_id: r.4,
+        position: r.5,
+        user_limit: r.6,
+        max_bitrate_kbps: r.7,
+        max_video_quality: r.8,
+        allow_video: r.9,
+        allow_screen: r.10,
+    }
+}
+
+pub async fn load_meta(app: &Shared) -> Result<Vec<ChannelMeta>> {
+    let rows: Vec<MetaRow> = sqlx::query_as(&format!("SELECT {META_COLS} FROM channel_metadata ORDER BY position, lower(name)"))
+        .fetch_all(&app.db)
+        .await?;
+    Ok(rows.into_iter().map(meta_of).collect())
+}
+
+pub async fn meta_for(app: &Shared, room_id: &str) -> Result<Option<ChannelMeta>> {
+    let row: Option<MetaRow> = sqlx::query_as(&format!("SELECT {META_COLS} FROM channel_metadata WHERE room_id = $1"))
+        .bind(room_id)
+        .fetch_optional(&app.db)
+        .await?;
+    Ok(row.map(meta_of))
+}
+
+pub async fn load_overrides(app: &Shared, room: Option<&str>) -> Result<HashMap<String, Vec<ChannelOverride>>> {
+    type Row = (String, String, Option<bool>, Option<bool>, Option<bool>, Option<bool>, Option<bool>, Option<bool>);
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT room_id, role_id, allow_view, allow_send, allow_connect, allow_speak, allow_video, allow_screen
+         FROM channel_overrides WHERE $1::text IS NULL OR room_id = $1",
     )
-    .await
-    .map_err(|_| Error::Bad("create_channel_failed"))?;
-
-    let room_id = created.get("room_id").and_then(Value::as_str).unwrap_or("").to_owned();
-
-    // Save private view overrides
-    for role_id in &req.view_role_ids {
-        let _ = sqlx::query(
-            "INSERT INTO channel_overrides (room_id, role_id, allow_view, allow_send)
-             VALUES ($1, $2, true, NULL)
-             ON CONFLICT (room_id, role_id) DO UPDATE SET allow_view = true",
-        )
-        .bind(&room_id)
-        .bind(role_id)
-        .execute(&app.db)
-        .await;
+    .bind(room)
+    .fetch_all(&app.db)
+    .await?;
+    let mut map: HashMap<String, Vec<ChannelOverride>> = HashMap::new();
+    for (room_id, role_id, allow_view, allow_send, allow_connect, allow_speak, allow_video, allow_screen) in rows {
+        map.entry(room_id.clone()).or_default().push(ChannelOverride {
+            room_id,
+            role_id,
+            allow_view,
+            allow_send,
+            allow_connect,
+            allow_speak,
+            allow_video,
+            allow_screen,
+        });
     }
+    Ok(map)
+}
 
-    // Attach to category (or root #raye-linux space)
-    let parent_id = if let Some(cid) = req.category_id.filter(|s| !s.is_empty()) {
-        Some(cid)
+/// Who a permission is computed for.
+#[derive(Clone, Debug)]
+pub struct Subject {
+    pub account_id: Uuid,
+    pub name: String,
+    pub role: String,
+    pub badges: Vec<String>,
+    pub localpart: Option<String>,
+    pub explicit_roles: Vec<String>,
+    pub muted: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct ServerPerms {
+    pub is_admin: bool,
+    pub can_manage_channels: bool,
+    pub can_mute_members: bool,
+    pub can_deafen_members: bool,
+    pub can_move_members: bool,
+    pub can_disconnect_members: bool,
+    #[serde(skip)]
+    pub role_ids: Vec<String>,
+    #[serde(skip)]
+    pub flags: HashSet<String>,
+    #[serde(skip)]
+    pub muted: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, PartialEq, Eq)]
+pub struct ChannelPerms {
+    pub can_view: bool,
+    pub can_connect: bool,
+    pub can_speak: bool,
+    pub can_video: bool,
+    pub can_screen: bool,
+}
+
+fn is_owner(localpart: Option<&str>) -> bool {
+    localpart.is_some_and(|lp| lp.eq_ignore_ascii_case("raye-techoraye") || lp.eq_ignore_ascii_case("techoraye"))
+}
+
+pub fn compute_perms(sub: &Subject, roles: &[ServerRole]) -> ServerPerms {
+    let mut role_ids = if sub.explicit_roles.is_empty() {
+        infer_legacy_role_ids(&sub.role, &sub.badges)
     } else {
-        mx_req(
-            hs,
-            &token,
-            "GET",
-            &format!("/_matrix/client/v3/directory/room/{}", pct(&format!("#raye-linux:{domain}"))),
-            None,
-        )
+        sub.explicit_roles.clone()
+    };
+    if !role_ids.iter().any(|r| r == "members") {
+        role_ids.push("members".into());
+    }
+    let mut flags = HashSet::new();
+    let mut high_role = false;
+    for r in roles.iter().filter(|r| role_ids.contains(&r.id)) {
+        if let Some(obj) = r.permissions.as_object() {
+            for (k, v) in obj {
+                if v.as_bool() == Some(true) {
+                    flags.insert(k.clone());
+                }
+            }
+        }
+        high_role |= r.power_level >= 70;
+    }
+    let is_admin = sub.role == "staff"
+        || sub.role == "admin"
+        || sub.badges.iter().any(|b| b == "admin" || b == "raye-team")
+        || high_role
+        || flags.contains("administrator")
+        || is_owner(sub.localpart.as_deref());
+    let muted = sub.muted || role_ids.iter().any(|r| r == "muted");
+    let has = |k: &str| is_admin || flags.contains(k);
+    ServerPerms {
+        is_admin,
+        can_manage_channels: has("manage_channels"),
+        can_mute_members: has("mute_members"),
+        can_deafen_members: has("deafen_members"),
+        can_move_members: has("move_members"),
+        can_disconnect_members: has("disconnect_members"),
+        role_ids,
+        flags,
+        muted,
+    }
+}
+
+/// Allow wins over deny across the member's roles, as in Discord; no
+/// override for any of them leaves the role-level permission in place.
+fn override_for(p: &ServerPerms, ovs: &[ChannelOverride], pick: fn(&ChannelOverride) -> Option<bool>) -> Option<bool> {
+    let mut deny = false;
+    for o in ovs.iter().filter(|o| p.role_ids.contains(&o.role_id)) {
+        match pick(o) {
+            Some(true) => return Some(true),
+            Some(false) => deny = true,
+            None => {}
+        }
+    }
+    deny.then_some(false)
+}
+
+pub fn channel_perms(p: &ServerPerms, meta: &ChannelMeta, ovs: &[ChannelOverride]) -> ChannelPerms {
+    let ov = |pick: fn(&ChannelOverride) -> Option<bool>| override_for(p, ovs, pick);
+    let can_view = p.is_admin
+        || if meta.is_private { ov(|o| o.allow_view) == Some(true) } else { ov(|o| o.allow_view) != Some(false) };
+    let flag = |k: &str| p.flags.contains(k);
+    let can_connect = meta.channel_type == "voice"
+        && can_view
+        && (p.is_admin || ov(|o| o.allow_connect).unwrap_or(flag("connect_voice")));
+    let can_speak = can_connect && !p.muted && (p.is_admin || ov(|o| o.allow_speak).unwrap_or(flag("speak_voice")));
+    let can_video = can_connect
+        && meta.allow_video
+        && !p.muted
+        && (p.is_admin || ov(|o| o.allow_video).unwrap_or(flag("stream_video")));
+    let can_screen = can_connect
+        && meta.allow_screen
+        && !p.muted
+        && (p.is_admin || ov(|o| o.allow_screen).unwrap_or(flag("share_screen")));
+    ChannelPerms { can_view, can_connect, can_speak, can_video, can_screen }
+}
+
+type SubjectRow = (Uuid, String, String, Vec<String>, Option<String>, bool);
+
+async fn subjects(app: &Shared, only: Option<Uuid>) -> Result<Vec<Subject>> {
+    let rows: Vec<SubjectRow> = sqlx::query_as(
+        "SELECT m.account_id, m.name, m.role, m.badges, u.localpart, coalesce(m.muted_until > now(), false)
+         FROM members m LEFT JOIN matrix_users u ON u.account_id = m.account_id
+         WHERE ($1::uuid IS NULL OR m.account_id = $1) AND (m.banned_until IS NULL OR m.banned_until <= now())",
+    )
+    .bind(only)
+    .fetch_all(&app.db)
+    .await?;
+    let mr: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT account_id, role_id FROM member_roles WHERE $1::uuid IS NULL OR account_id = $1")
+            .bind(only)
+            .fetch_all(&app.db)
+            .await?;
+    let mut mr_map: HashMap<Uuid, Vec<String>> = HashMap::new();
+    for (a, r) in mr {
+        mr_map.entry(a).or_default().push(r);
+    }
+    Ok(rows
+        .into_iter()
+        .map(|(account_id, name, role, badges, localpart, muted)| Subject {
+            explicit_roles: mr_map.remove(&account_id).unwrap_or_default(),
+            account_id,
+            name,
+            role,
+            badges,
+            localpart,
+            muted,
+        })
+        .collect())
+}
+
+pub async fn perms_of(app: &Shared, account_id: Uuid) -> Result<(Subject, ServerPerms)> {
+    let sub = subjects(app, Some(account_id)).await?.pop().ok_or(Error::Forbidden)?;
+    let roles = load_roles(app).await?;
+    let p = compute_perms(&sub, &roles);
+    Ok((sub, p))
+}
+
+/// Every member allowed to see a channel (for private live events and invites).
+pub async fn audience_of(app: &Shared, meta: &ChannelMeta) -> Result<Vec<Subject>> {
+    let roles = load_roles(app).await?;
+    let ovs = load_overrides(app, Some(&meta.room_id)).await?.remove(&meta.room_id).unwrap_or_default();
+    Ok(subjects(app, None)
+        .await?
+        .into_iter()
+        .filter(|s| channel_perms(&compute_perms(s, &roles), meta, &ovs).can_view)
+        .collect())
+}
+
+async fn require_channel_manager(app: &Shared, v: &crate::auth::Viewer) -> Result<String> {
+    let (_, p) = perms_of(app, v.account_id).await?;
+    if !p.can_manage_channels {
+        return Err(Error::Forbidden);
+    }
+    app.config.matrix_admin_token.clone().ok_or(Error::NotFound)
+}
+
+fn channels_updated(app: &Shared) {
+    app.hub.everyone(json!({"type": "channels_updated"}));
+}
+
+async fn root_space_id(app: &Shared, token: &str) -> Option<String> {
+    let alias = format!("#raye-linux:{}", app.config.matrix_domain);
+    mx_req(&app.config.matrix_homeserver, token, "GET", &format!("/_matrix/client/v3/directory/room/{}", pct(&alias)), None)
         .await
         .ok()
         .and_then(|v| v.get("room_id").and_then(Value::as_str).map(str::to_owned))
-    };
+}
 
-    if let Some(pid) = parent_id {
-        let _ = mx_req(
-            hs,
-            &token,
-            "PUT",
-            &format!("/_matrix/client/v3/rooms/{}/state/m.space.child/{}", pct(&pid), pct(&room_id)),
-            Some(json!({ "via": [domain], "suggested": !req.private })),
-        )
-        .await;
+/// Re-reads the space hierarchy from Matrix into `channel_metadata`. Limits set
+/// in the database are kept; a new row takes them from the room's
+/// `com.rayelinux.channel_meta` state (provisioned voice channels).
+pub async fn refresh_metadata(app: &Shared, token: &str) -> Result<()> {
+    let hs = &app.config.matrix_homeserver;
+    let Some(root) = root_space_id(app, token).await else { return Ok(()) };
+    struct Seen {
+        kind: &'static str,
+        name: String,
+        private: bool,
+        meta: Value,
     }
+    let mut seen: HashMap<String, Seen> = HashMap::new();
+    let mut children: HashMap<String, Vec<(String, i32)>> = HashMap::new();
+    for rid in list_community_rooms(hs, token).await {
+        let Ok(Value::Array(events)) = mx_req(hs, token, "GET", &format!("/_matrix/client/v3/rooms/{}/state", pct(&rid)), None).await else {
+            continue;
+        };
+        let mut s = Seen { kind: "text", name: String::new(), private: true, meta: Value::Null };
+        for ev in &events {
+            let content = ev.get("content").unwrap_or(&Value::Null);
+            match ev.get("type").and_then(Value::as_str).unwrap_or("") {
+                "m.room.create" => match content.get("type").and_then(Value::as_str) {
+                    Some("m.space") => s.kind = "category",
+                    Some(VOICE_ROOM_TYPE) => s.kind = "voice",
+                    _ => {}
+                },
+                "m.room.name" => s.name = content.get("name").and_then(Value::as_str).unwrap_or("").to_owned(),
+                "m.room.join_rules" => s.private = content.get("join_rule").and_then(Value::as_str) != Some("public"),
+                CHANNEL_META_EVENT => s.meta = content.clone(),
+                "m.space.child" => {
+                    if let (Some(child), Some(_)) = (ev.get("state_key").and_then(Value::as_str), content.get("via")) {
+                        let order = content.get("order").and_then(Value::as_str).and_then(|o| o.parse().ok()).unwrap_or(9999);
+                        children.entry(rid.clone()).or_default().push((child.to_owned(), order));
+                    }
+                }
+                _ => {}
+            }
+        }
+        seen.insert(rid, s);
+    }
+    // Root -> categories -> channels; channels may also sit directly under the root.
+    let mut placed: Vec<(String, Option<String>, i32)> = vec![];
+    for (child, order) in children.get(&root).cloned().unwrap_or_default() {
+        let Some(s) = seen.get(&child) else { continue };
+        if s.kind == "category" {
+            placed.push((child.clone(), None, order));
+            for (grand, o) in children.get(&child).cloned().unwrap_or_default() {
+                if seen.get(&grand).is_some_and(|g| g.kind != "category") {
+                    placed.push((grand, Some(child.clone()), o));
+                }
+            }
+        } else {
+            placed.push((child, None, order));
+        }
+    }
+    let mut tx = app.db.begin().await?;
+    let keep: Vec<String> = placed.iter().map(|(r, _, _)| r.clone()).collect();
+    for (rid, cat, pos) in &placed {
+        let s = &seen[rid];
+        let m = &s.meta;
+        let int = |k: &str, d: i64, lo: i64, hi: i64| m.get(k).and_then(Value::as_i64).unwrap_or(d).clamp(lo, hi) as i32;
+        let quality = m
+            .get("max_video_quality")
+            .and_then(Value::as_str)
+            .filter(|q| VIDEO_QUALITIES.contains(q))
+            .unwrap_or("1080p60");
+        sqlx::query(
+            "INSERT INTO channel_metadata (room_id, channel_type, name, is_private, category_id, position,
+                                           user_limit, max_bitrate_kbps, max_video_quality, allow_video, allow_screen)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+             ON CONFLICT (room_id) DO UPDATE SET channel_type = EXCLUDED.channel_type, name = EXCLUDED.name,
+                 is_private = EXCLUDED.is_private, category_id = EXCLUDED.category_id, position = EXCLUDED.position,
+                 updated_at = now()",
+        )
+        .bind(rid)
+        .bind(s.kind)
+        .bind(&s.name)
+        .bind(s.private)
+        .bind(cat)
+        .bind(pos)
+        .bind(int("user_limit", 0, 0, 99))
+        .bind(int("max_bitrate_kbps", 96, 16, 512))
+        .bind(quality)
+        .bind(m.get("allow_video").and_then(Value::as_bool).unwrap_or(true))
+        .bind(m.get("allow_screen").and_then(Value::as_bool).unwrap_or(true))
+        .execute(&mut *tx)
+        .await?;
+    }
+    sqlx::query("DELETE FROM channel_metadata WHERE NOT (room_id = ANY($1))").bind(&keep).execute(&mut *tx).await?;
+    tx.commit().await?;
+    app.meta_refreshed_at.store(time::OffsetDateTime::now_utc().unix_timestamp(), std::sync::atomic::Ordering::Relaxed);
+    Ok(())
+}
 
-    // Invite staff & assistant bots so moderation/role-sync works immediately
+/// Refreshes in the background when stale; waits for it when nothing is known yet.
+pub async fn ensure_metadata(app: &Shared) {
+    let Some(token) = app.config.matrix_admin_token.clone() else { return };
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let last = app.meta_refreshed_at.load(std::sync::atomic::Ordering::Relaxed);
+    if now - last < META_REFRESH_SECS {
+        return;
+    }
+    // Claim the refresh so concurrent requests do not start their own.
+    app.meta_refreshed_at.store(now, std::sync::atomic::Ordering::Relaxed);
+    if last == 0 {
+        if let Err(e) = refresh_metadata(app, &token).await {
+            tracing::warn!(?e, "channel metadata refresh failed");
+        }
+    } else {
+        let app = app.clone();
+        tokio::spawn(async move {
+            if let Err(e) = refresh_metadata(&app, &token).await {
+                tracing::warn!(?e, "channel metadata refresh failed");
+            }
+        });
+    }
+}
+
+/// `GET /api/channels/meta`: the channels this member may see, with their own permissions.
+pub async fn channels_meta(State(app): State<Shared>, Member(v): Member) -> Result<Json<Value>> {
+    ensure_metadata(&app).await;
+    let (_, p) = perms_of(&app, v.account_id).await?;
+    let mut ovs = load_overrides(&app, None).await?;
+    let channels: Vec<Value> = load_meta(&app)
+        .await?
+        .into_iter()
+        .filter_map(|m| {
+            let cp = channel_perms(&p, &m, &ovs.remove(&m.room_id).unwrap_or_default());
+            // Categories carry no secrets of their own but private ones are hidden too.
+            (cp.can_view || (m.channel_type == "category" && !m.is_private)).then(|| {
+                let mut j = serde_json::to_value(&m).unwrap_or_default();
+                j["perms"] = serde_json::to_value(cp).unwrap_or_default();
+                j
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "permissions": p, "channels": channels })))
+}
+
+/// Invites everyone allowed into a private room and removes who no longer is.
+async fn reconcile_private(app: &Shared, token: &str, meta: &ChannelMeta) {
+    if !meta.is_private {
+        return;
+    }
+    let hs = &app.config.matrix_homeserver;
+    let domain = &app.config.matrix_domain;
+    let Ok(allowed) = audience_of(app, meta).await else { return };
+    let allowed: HashSet<String> =
+        allowed.into_iter().filter_map(|s| s.localpart.map(|l| format!("@{l}:{domain}"))).collect();
+    let q = pct(&meta.room_id);
+    let joined: HashSet<String> = mx_req(hs, token, "GET", &format!("/_matrix/client/v3/rooms/{q}/joined_members"), None)
+        .await
+        .ok()
+        .and_then(|j| j.get("joined").and_then(Value::as_object).map(|m| m.keys().cloned().collect()))
+        .unwrap_or_default();
+    let known: Vec<(String,)> = sqlx::query_as("SELECT localpart FROM matrix_users").fetch_all(&app.db).await.unwrap_or_default();
+    for (lp,) in known {
+        let uid = format!("@{lp}:{domain}");
+        if allowed.contains(&uid) && !joined.contains(&uid) {
+            let _ = mx_req(hs, token, "POST", &format!("/_matrix/client/v3/rooms/{q}/invite"), Some(json!({"user_id": uid}))).await;
+        } else if !allowed.contains(&uid) && joined.contains(&uid) && !is_owner(Some(&lp)) {
+            let _ = mx_req(hs, token, "POST", &format!("/_matrix/client/v3/rooms/{q}/kick"), Some(json!({"user_id": uid, "reason": "Channel permissions updated"}))).await;
+        }
+    }
+}
+
+async fn set_child(app: &Shared, token: &str, parent: &str, child: &str, order: i32, suggested: bool) {
+    let path = format!("/_matrix/client/v3/rooms/{}/state/m.space.child/{}", pct(parent), pct(child));
+    let body = json!({ "via": [app.config.matrix_domain], "order": format!("{:04}", order.clamp(0, 9999)), "suggested": suggested });
+    let _ = mx_req(&app.config.matrix_homeserver, token, "PUT", &path, Some(body)).await;
+}
+
+async fn unset_child(app: &Shared, token: &str, parent: &str, child: &str) {
+    let path = format!("/_matrix/client/v3/rooms/{}/state/m.space.child/{}", pct(parent), pct(child));
+    let _ = mx_req(&app.config.matrix_homeserver, token, "PUT", &path, Some(json!({}))).await;
+}
+
+async fn next_position(app: &Shared, category: Option<&str>) -> i32 {
+    sqlx::query_scalar::<_, Option<i32>>(
+        "SELECT max(position) FROM channel_metadata WHERE category_id IS NOT DISTINCT FROM $1 AND channel_type <> 'category'",
+    )
+    .bind(category)
+    .fetch_one(&app.db)
+    .await
+    .ok()
+    .flatten()
+    .map_or(0, |p| p + 1)
+}
+
+/// Creates a room under an alias, adding -2, -3... when the alias is taken.
+async fn create_with_alias(app: &Shared, token: &str, base_alias: &str, mut body: Value) -> Result<String> {
+    let hs = &app.config.matrix_homeserver;
+    for n in 0..6 {
+        let alias = if n == 0 { base_alias.to_owned() } else { format!("{base_alias}-{}", n + 1) };
+        body["room_alias_name"] = json!(alias);
+        match mx_req(hs, token, "POST", "/_matrix/client/v3/createRoom", Some(body.clone())).await {
+            Ok(v) => {
+                return v.get("room_id").and_then(Value::as_str).map(str::to_owned).ok_or(Error::Bad("create_channel_failed"));
+            }
+            Err(e) if e.contains("M_ROOM_IN_USE") || e.contains("in use") || e.contains("exists") => continue,
+            Err(e) => {
+                tracing::warn!(error = %e, "createRoom failed");
+                return Err(Error::Bad("create_channel_failed"));
+            }
+        }
+    }
+    Err(Error::Conflict("alias_taken"))
+}
+
+fn quality_ok(q: &str) -> bool {
+    VIDEO_QUALITIES.contains(&q)
+}
+
+pub async fn create_category(State(app): State<Shared>, Member(v): Member, Json(req): Json<CreateCategoryReq>) -> Result<Json<Value>> {
+    let token = require_channel_manager(&app, &v).await?;
+    let name = req.name.trim();
+    if name.is_empty() || name.chars().count() > 60 {
+        return Err(Error::Bad("invalid_name"));
+    }
+    let tags = build_tags_json(&load_roles(&app).await?);
+    let room_id = create_with_alias(
+        &app,
+        &token,
+        &format!("cat-{}", slugify(name)),
+        json!({
+            "name": name,
+            "preset": if req.private { "private_chat" } else { "public_chat" },
+            "visibility": if req.private { "private" } else { "public" },
+            "creation_content": { "type": "m.space" },
+            "initial_state": [{ "type": "in.cinny.room.power_level_tags", "state_key": "", "content": tags }]
+        }),
+    )
+    .await?;
+    let position: i32 = sqlx::query_scalar::<_, Option<i32>>("SELECT max(position) FROM channel_metadata WHERE channel_type = 'category'")
+        .fetch_one(&app.db)
+        .await?
+        .map_or(0, |p| p + 1);
+    if let Some(root) = root_space_id(&app, &token).await {
+        set_child(&app, &token, &root, &room_id, position, !req.private).await;
+    }
+    sqlx::query(
+        "INSERT INTO channel_metadata (room_id, channel_type, name, is_private, position) VALUES ($1, 'category', $2, $3, $4)
+         ON CONFLICT (room_id) DO NOTHING",
+    )
+    .bind(&room_id)
+    .bind(name)
+    .bind(req.private)
+    .bind(position)
+    .execute(&app.db)
+    .await?;
+    channels_updated(&app);
+    Ok(Json(json!({ "ok": true, "room_id": room_id, "name": name })))
+}
+
+#[derive(Deserialize)]
+pub struct UpdateCategoryReq {
+    pub name: Option<String>,
+    pub private: Option<bool>,
+    pub position: Option<i32>,
+}
+
+pub async fn update_category(
+    State(app): State<Shared>,
+    Member(v): Member,
+    Path(room_id): Path<String>,
+    Json(req): Json<UpdateCategoryReq>,
+) -> Result<Json<Value>> {
+    let token = require_channel_manager(&app, &v).await?;
+    let meta = meta_for(&app, &room_id).await?.filter(|m| m.channel_type == "category").ok_or(Error::NotFound)?;
+    let hs = &app.config.matrix_homeserver;
+    let q = pct(&room_id);
+    let mut name = meta.name.clone();
+    if let Some(n) = req.name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if n.chars().count() > 60 {
+            return Err(Error::Bad("invalid_name"));
+        }
+        let _ = mx_req(hs, &token, "PUT", &format!("/_matrix/client/v3/rooms/{q}/state/m.room.name"), Some(json!({"name": n}))).await;
+        name = n.to_owned();
+    }
+    let private = req.private.unwrap_or(meta.is_private);
+    if req.private.is_some() {
+        let jr = if private { "invite" } else { "public" };
+        let _ = mx_req(hs, &token, "PUT", &format!("/_matrix/client/v3/rooms/{q}/state/m.room.join_rules"), Some(json!({"join_rule": jr}))).await;
+    }
+    let position = req.position.unwrap_or(meta.position).clamp(0, 9999);
+    if let Some(root) = root_space_id(&app, &token).await {
+        set_child(&app, &token, &root, &room_id, position, !private).await;
+    }
+    sqlx::query("UPDATE channel_metadata SET name = $2, is_private = $3, position = $4, updated_at = now() WHERE room_id = $1")
+        .bind(&room_id)
+        .bind(&name)
+        .bind(private)
+        .bind(position)
+        .execute(&app.db)
+        .await?;
+    channels_updated(&app);
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Deleting a category keeps its channels: they move to the top level, as in Discord.
+pub async fn delete_category(State(app): State<Shared>, Member(v): Member, Path(room_id): Path<String>) -> Result<Json<Value>> {
+    let token = require_channel_manager(&app, &v).await?;
+    meta_for(&app, &room_id).await?.filter(|m| m.channel_type == "category").ok_or(Error::NotFound)?;
+    let root = root_space_id(&app, &token).await.ok_or(Error::NotFound)?;
+    let kids: Vec<(String, i32, bool)> =
+        sqlx::query_as("SELECT room_id, position, is_private FROM channel_metadata WHERE category_id = $1 ORDER BY position")
+            .bind(&room_id)
+            .fetch_all(&app.db)
+            .await?;
+    let base = next_position(&app, None).await;
+    for (i, (kid, _, private)) in kids.iter().enumerate() {
+        let pos = base + i as i32;
+        set_child(&app, &token, &root, kid, pos, !private).await;
+        unset_child(&app, &token, &room_id, kid).await;
+        sqlx::query("UPDATE channel_metadata SET category_id = NULL, position = $2, updated_at = now() WHERE room_id = $1")
+            .bind(kid)
+            .bind(pos)
+            .execute(&app.db)
+            .await?;
+    }
+    unset_child(&app, &token, &root, &room_id).await;
+    sqlx::query("DELETE FROM channel_metadata WHERE room_id = $1").bind(&room_id).execute(&app.db).await?;
+    channels_updated(&app);
+    Ok(Json(json!({ "ok": true, "moved": kids.len() })))
+}
+
+async fn save_overrides(app: &Shared, room_id: &str, overrides: &[ChannelOverrideInput]) -> Result<()> {
+    let mut tx = app.db.begin().await?;
+    sqlx::query("DELETE FROM channel_overrides WHERE room_id = $1").bind(room_id).execute(&mut *tx).await?;
+    for ov in overrides {
+        let any = [ov.allow_view, ov.allow_send, ov.allow_connect, ov.allow_speak, ov.allow_video, ov.allow_screen]
+            .iter()
+            .any(Option::is_some);
+        if any {
+            sqlx::query(
+                "INSERT INTO channel_overrides (room_id, role_id, allow_view, allow_send, allow_connect, allow_speak, allow_video, allow_screen)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                 ON CONFLICT (room_id, role_id) DO UPDATE SET allow_view = EXCLUDED.allow_view, allow_send = EXCLUDED.allow_send,
+                     allow_connect = EXCLUDED.allow_connect, allow_speak = EXCLUDED.allow_speak,
+                     allow_video = EXCLUDED.allow_video, allow_screen = EXCLUDED.allow_screen",
+            )
+            .bind(room_id)
+            .bind(&ov.role_id)
+            .bind(ov.allow_view)
+            .bind(ov.allow_send)
+            .bind(ov.allow_connect)
+            .bind(ov.allow_speak)
+            .bind(ov.allow_video)
+            .bind(ov.allow_screen)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| Error::Bad("unknown_role"))?;
+        }
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+fn meta_state(m: &ChannelMeta) -> Value {
+    json!({
+        "channel_type": m.channel_type,
+        "user_limit": m.user_limit,
+        "max_bitrate_kbps": m.max_bitrate_kbps,
+        "max_video_quality": m.max_video_quality,
+        "allow_video": m.allow_video,
+        "allow_screen": m.allow_screen,
+    })
+}
+
+pub async fn create_channel(State(app): State<Shared>, Member(v): Member, Json(req): Json<CreateChannelReq>) -> Result<Json<Value>> {
+    let token = require_channel_manager(&app, &v).await?;
+    let name = req.name.trim();
+    if name.is_empty() || name.chars().count() > 60 {
+        return Err(Error::Bad("invalid_name"));
+    }
+    let voice = match req.channel_type.as_deref().unwrap_or("text") {
+        "text" => false,
+        "voice" => true,
+        _ => return Err(Error::Bad("invalid_channel_type")),
+    };
+    let mut meta = ChannelMeta::new("", if voice { "voice" } else { "text" });
+    meta.name = name.to_owned();
+    meta.is_private = req.private;
+    meta.user_limit = req.user_limit.unwrap_or(0);
+    meta.max_bitrate_kbps = req.max_bitrate_kbps.unwrap_or(96);
+    if let Some(q) = req.max_video_quality.as_deref() {
+        meta.max_video_quality = q.to_owned();
+    }
+    if !(0..=99).contains(&meta.user_limit) || !(16..=512).contains(&meta.max_bitrate_kbps) || !quality_ok(&meta.max_video_quality) {
+        return Err(Error::Bad("invalid_voice_limits"));
+    }
+    let root = root_space_id(&app, &token).await;
+    let category = match req.category_id.filter(|s| !s.is_empty()) {
+        Some(c) if Some(&c) == root.as_ref() => None,
+        Some(c) => {
+            meta_for(&app, &c).await?.filter(|m| m.channel_type == "category").ok_or(Error::Bad("unknown_category"))?;
+            Some(c)
+        }
+        None => None,
+    };
+    meta.category_id = category.clone();
+    meta.position = next_position(&app, category.as_deref()).await;
+
+    let tags = build_tags_json(&load_roles(&app).await?);
+    let mut initial_state = vec![json!({ "type": "in.cinny.room.power_level_tags", "state_key": "", "content": tags })];
+    let mut body = json!({
+        "name": name,
+        "topic": req.topic.trim(),
+        "preset": if req.private { "private_chat" } else { "public_chat" },
+        "visibility": if req.private { "private" } else { "public" },
+        "power_level_content_override": {
+            "events_default": req.events_default,
+            "invite": 50, "kick": 50, "ban": 50, "redact": 50, "state_default": 50,
+        },
+    });
+    // Voice channels and text channels never share an alias: #general vs #voice-general.
+    let alias = if voice {
+        body["creation_content"] = json!({ "type": VOICE_ROOM_TYPE });
+        initial_state.push(json!({ "type": CHANNEL_META_EVENT, "state_key": "", "content": meta_state(&meta) }));
+        format!("voice-{}", slugify(name))
+    } else {
+        slugify(name)
+    };
+    body["initial_state"] = Value::Array(initial_state);
+    let room_id = create_with_alias(&app, &token, &alias, body).await?;
+    meta.room_id = room_id.clone();
+
+    let parent = category.clone().or(root);
+    if let Some(pid) = parent {
+        set_child(&app, &token, &pid, &room_id, meta.position, !req.private).await;
+    }
+    sqlx::query(
+        "INSERT INTO channel_metadata (room_id, channel_type, name, is_private, category_id, position, user_limit,
+                                       max_bitrate_kbps, max_video_quality, allow_video, allow_screen)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+    )
+    .bind(&meta.room_id)
+    .bind(&meta.channel_type)
+    .bind(&meta.name)
+    .bind(meta.is_private)
+    .bind(&meta.category_id)
+    .bind(meta.position)
+    .bind(meta.user_limit)
+    .bind(meta.max_bitrate_kbps)
+    .bind(&meta.max_video_quality)
+    .bind(meta.allow_video)
+    .bind(meta.allow_screen)
+    .execute(&app.db)
+    .await?;
+    let ovs: Vec<ChannelOverrideInput> = req
+        .view_role_ids
+        .iter()
+        .map(|r| ChannelOverrideInput {
+            role_id: r.clone(),
+            allow_view: Some(true),
+            allow_send: None,
+            allow_connect: None,
+            allow_speak: None,
+            allow_video: None,
+            allow_screen: None,
+        })
+        .collect();
+    save_overrides(&app, &room_id, &ovs).await?;
+
+    let hs = &app.config.matrix_homeserver;
+    let domain = &app.config.matrix_domain;
     for bot in [format!("@raye-staff:{domain}"), format!("@raye-assistant:{domain}")] {
         let _ = mx_req(hs, &token, "POST", &format!("/_matrix/client/v3/rooms/{}/invite", pct(&room_id)), Some(json!({"user_id": bot}))).await;
     }
-
-    Ok(Json(json!({ "ok": true, "room_id": room_id, "name": name })))
+    reconcile_private(&app, &token, &meta).await;
+    channels_updated(&app);
+    Ok(Json(json!({ "ok": true, "room_id": room_id, "name": name, "channel_type": meta.channel_type, "position": meta.position })))
 }
 
 pub async fn update_channel(
@@ -898,12 +1547,19 @@ pub async fn update_channel(
     Path(room_id): Path<String>,
     Json(req): Json<UpdateChannelReq>,
 ) -> Result<Json<Value>> {
-    let token = require_server_admin(&app, &v).await?;
+    let token = require_channel_manager(&app, &v).await?;
+    ensure_metadata(&app).await;
+    let mut meta = meta_for(&app, &room_id).await?.filter(|m| m.channel_type != "category").ok_or(Error::NotFound)?;
     let hs = &app.config.matrix_homeserver;
     let q = pct(&room_id);
+    let root = root_space_id(&app, &token).await;
 
     if let Some(name) = req.name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if name.chars().count() > 60 {
+            return Err(Error::Bad("invalid_name"));
+        }
         let _ = mx_req(hs, &token, "PUT", &format!("/_matrix/client/v3/rooms/{q}/state/m.room.name"), Some(json!({"name": name}))).await;
+        meta.name = name.to_owned();
     }
     if let Some(topic) = req.topic.as_deref() {
         let _ = mx_req(hs, &token, "PUT", &format!("/_matrix/client/v3/rooms/{q}/state/m.room.topic"), Some(json!({"topic": topic.trim()}))).await;
@@ -911,6 +1567,7 @@ pub async fn update_channel(
     if let Some(private) = req.private {
         let jr = if private { "invite" } else { "public" };
         let _ = mx_req(hs, &token, "PUT", &format!("/_matrix/client/v3/rooms/{q}/state/m.room.join_rules"), Some(json!({"join_rule": jr}))).await;
+        meta.is_private = private;
     }
     if let Some(ev_def) = req.events_default {
         if let Ok(mut pl) = mx_req(hs, &token, "GET", &format!("/_matrix/client/v3/rooms/{q}/state/m.room.power_levels"), None).await {
@@ -920,42 +1577,78 @@ pub async fn update_channel(
             }
         }
     }
-    if let Some(overrides) = req.overrides {
-        let mut tx = app.db.begin().await?;
-        sqlx::query("DELETE FROM channel_overrides WHERE room_id = $1")
-            .bind(&room_id)
-            .execute(&mut *tx)
-            .await?;
-        for ov in &overrides {
-            if ov.allow_view.is_some() || ov.allow_send.is_some() {
-                let _ = sqlx::query(
-                    "INSERT INTO channel_overrides (room_id, role_id, allow_view, allow_send)
-                     VALUES ($1, $2, $3, $4)",
-                )
-                .bind(&room_id)
-                .bind(&ov.role_id)
-                .bind(ov.allow_view)
-                .bind(ov.allow_send)
-                .execute(&mut *tx)
-                .await;
-            }
-        }
-        tx.commit().await?;
+    if let Some(l) = req.user_limit {
+        meta.user_limit = l;
     }
-
-    Ok(Json(json!({ "ok": true })))
+    if let Some(b) = req.max_bitrate_kbps {
+        meta.max_bitrate_kbps = b;
+    }
+    if let Some(q) = req.max_video_quality.clone() {
+        meta.max_video_quality = q;
+    }
+    if let Some(a) = req.allow_video {
+        meta.allow_video = a;
+    }
+    if let Some(a) = req.allow_screen {
+        meta.allow_screen = a;
+    }
+    if !(0..=99).contains(&meta.user_limit) || !(16..=512).contains(&meta.max_bitrate_kbps) || !quality_ok(&meta.max_video_quality) {
+        return Err(Error::Bad("invalid_voice_limits"));
+    }
+    if let Some(cat) = req.category_id.as_deref() {
+        let target = if cat.is_empty() || Some(cat) == root.as_deref() {
+            None
+        } else {
+            meta_for(&app, cat).await?.filter(|m| m.channel_type == "category").ok_or(Error::Bad("unknown_category"))?;
+            Some(cat.to_owned())
+        };
+        if target != meta.category_id {
+            let old_parent = meta.category_id.clone().or(root.clone());
+            meta.position = next_position(&app, target.as_deref()).await;
+            if let Some(np) = target.clone().or(root.clone()) {
+                set_child(&app, &token, &np, &room_id, meta.position, !meta.is_private).await;
+            }
+            if let Some(op) = old_parent {
+                unset_child(&app, &token, &op, &room_id).await;
+            }
+            meta.category_id = target;
+        }
+    }
+    if meta.channel_type == "voice" {
+        let _ = mx_req(hs, &token, "PUT", &format!("/_matrix/client/v3/rooms/{q}/state/{CHANNEL_META_EVENT}"), Some(meta_state(&meta))).await;
+    }
+    sqlx::query(
+        "UPDATE channel_metadata SET name = $2, is_private = $3, category_id = $4, position = $5, user_limit = $6,
+             max_bitrate_kbps = $7, max_video_quality = $8, allow_video = $9, allow_screen = $10, updated_at = now()
+         WHERE room_id = $1",
+    )
+    .bind(&room_id)
+    .bind(&meta.name)
+    .bind(meta.is_private)
+    .bind(&meta.category_id)
+    .bind(meta.position)
+    .bind(meta.user_limit)
+    .bind(meta.max_bitrate_kbps)
+    .bind(&meta.max_video_quality)
+    .bind(meta.allow_video)
+    .bind(meta.allow_screen)
+    .execute(&app.db)
+    .await?;
+    if let Some(overrides) = req.overrides.as_deref() {
+        save_overrides(&app, &room_id, overrides).await?;
+    }
+    if req.private.is_some() || req.overrides.is_some() {
+        reconcile_private(&app, &token, &meta).await;
+    }
+    channels_updated(&app);
+    Ok(Json(json!({ "ok": true, "channel": meta })))
 }
 
-pub async fn delete_channel(
-    State(app): State<Shared>,
-    Member(v): Member,
-    Path(room_id): Path<String>,
-) -> Result<Json<Value>> {
-    let token = require_server_admin(&app, &v).await?;
+pub async fn delete_channel(State(app): State<Shared>, Member(v): Member, Path(room_id): Path<String>) -> Result<Json<Value>> {
+    let token = require_channel_manager(&app, &v).await?;
     let hs = &app.config.matrix_homeserver;
-    // Detach from any parent space (setting empty content removes the m.space.child link)
-    let rooms = list_community_rooms(hs, &token).await;
-    for rid in rooms {
+    // Detach from any parent space (empty content removes the m.space.child link).
+    for rid in list_community_rooms(hs, &token).await {
         if rid == room_id {
             continue;
         }
@@ -964,9 +1657,153 @@ pub async fn delete_channel(
             let _ = mx_req(hs, &token, "PUT", &path, Some(json!({}))).await;
         }
     }
-    let _ = sqlx::query("DELETE FROM channel_overrides WHERE room_id = $1")
-        .bind(&room_id)
-        .execute(&app.db)
-        .await;
+    sqlx::query("DELETE FROM channel_overrides WHERE room_id = $1").bind(&room_id).execute(&app.db).await?;
+    sqlx::query("DELETE FROM channel_metadata WHERE room_id = $1").bind(&room_id).execute(&app.db).await?;
+    channels_updated(&app);
     Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+pub struct ReorderItem {
+    pub room_id: String,
+    /// None or "" for the top level.
+    pub category_id: Option<String>,
+    pub position: i32,
+}
+
+#[derive(Deserialize)]
+pub struct ReorderReq {
+    pub items: Vec<ReorderItem>,
+}
+
+/// `POST /api/server/channels/reorder`: drag and drop within and across categories.
+pub async fn reorder_channels(State(app): State<Shared>, Member(v): Member, Json(req): Json<ReorderReq>) -> Result<Json<Value>> {
+    let token = require_channel_manager(&app, &v).await?;
+    if req.items.is_empty() || req.items.len() > 200 {
+        return Err(Error::Bad("invalid_items"));
+    }
+    let root = root_space_id(&app, &token).await;
+    let known: HashMap<String, ChannelMeta> = load_meta(&app).await?.into_iter().map(|m| (m.room_id.clone(), m)).collect();
+    // Validate everything before touching anything.
+    for it in &req.items {
+        let m = known.get(&it.room_id).ok_or(Error::Bad("unknown_channel"))?;
+        if !(0..=9999).contains(&it.position) {
+            return Err(Error::Bad("invalid_position"));
+        }
+        let target = it.category_id.as_deref().filter(|c| !c.is_empty() && Some(*c) != root.as_deref());
+        if m.channel_type == "category" && target.is_some() {
+            return Err(Error::Bad("category_in_category"));
+        }
+        if let Some(c) = target {
+            if known.get(c).map(|k| k.channel_type.as_str()) != Some("category") {
+                return Err(Error::Bad("unknown_category"));
+            }
+        }
+    }
+    for it in &req.items {
+        let m = &known[&it.room_id];
+        let target = it.category_id.clone().filter(|c| !c.is_empty() && Some(c) != root.as_ref());
+        if let Some(parent) = target.clone().or(root.clone()) {
+            set_child(&app, &token, &parent, &it.room_id, it.position, !m.is_private).await;
+        }
+        if m.category_id != target {
+            if let Some(old) = m.category_id.clone().or(root.clone()) {
+                unset_child(&app, &token, &old, &it.room_id).await;
+            }
+        }
+        sqlx::query("UPDATE channel_metadata SET category_id = $2, position = $3, updated_at = now() WHERE room_id = $1")
+            .bind(&it.room_id)
+            .bind(&target)
+            .bind(it.position)
+            .execute(&app.db)
+            .await?;
+    }
+    channels_updated(&app);
+    Ok(Json(json!({ "ok": true, "updated": req.items.len() })))
+}
+
+#[cfg(test)]
+mod perm_tests {
+    use super::*;
+
+    fn roles() -> Vec<ServerRole> {
+        let r = |id: &str, pl: i32, p: Value| ServerRole { id: id.into(), name: id.into(), color: String::new(), power_level: pl, permissions: p, is_system: true };
+        vec![
+            r("admin", 70, json!({"administrator": true})),
+            r("moderator", 50, json!({"mute_members": true, "move_members": true})),
+            r("beta-tester", 15, json!({})),
+            r("members", 0, json!({"connect_voice": true, "speak_voice": true, "stream_video": true, "share_screen": true})),
+            r("muted", -1, json!({"connect_voice": false})),
+        ]
+    }
+
+    fn who(roles: &[&str]) -> Subject {
+        Subject {
+            account_id: Uuid::nil(),
+            name: "x".into(),
+            role: "member".into(),
+            badges: vec![],
+            localpart: Some("raye-x".into()),
+            explicit_roles: roles.iter().map(|s| s.to_string()).collect(),
+            muted: false,
+        }
+    }
+
+    fn voice(private: bool) -> ChannelMeta {
+        ChannelMeta { is_private: private, ..ChannelMeta::new("!v", "voice") }
+    }
+
+    fn ov(role: &str, f: impl FnOnce(&mut ChannelOverride)) -> ChannelOverride {
+        let mut o = ChannelOverride {
+            room_id: "!v".into(),
+            role_id: role.into(),
+            allow_view: None,
+            allow_send: None,
+            allow_connect: None,
+            allow_speak: None,
+            allow_video: None,
+            allow_screen: None,
+        };
+        f(&mut o);
+        o
+    }
+
+    #[test]
+    fn members_join_public_voice_but_not_private() {
+        let p = compute_perms(&who(&[]), &roles());
+        assert!(!p.is_admin && !p.can_mute_members);
+        assert!(channel_perms(&p, &voice(false), &[]).can_connect);
+        assert_eq!(channel_perms(&p, &voice(true), &[]), ChannelPerms::default());
+        let text = channel_perms(&p, &ChannelMeta::new("!t", "text"), &[]);
+        assert!(text.can_view && !text.can_connect);
+    }
+
+    #[test]
+    fn overrides_grant_and_deny_per_role() {
+        let beta = compute_perms(&who(&["beta-tester"]), &roles());
+        let ovs = [ov("beta-tester", |o| o.allow_view = Some(true))];
+        assert!(channel_perms(&beta, &voice(true), &ovs).can_connect);
+        let deny = [ov("members", |o| { o.allow_speak = Some(false); o.allow_screen = Some(false) })];
+        let c = channel_perms(&beta, &voice(false), &deny);
+        assert!(c.can_connect && !c.can_speak && !c.can_screen && c.can_video);
+        // Allow on one role wins over deny on another.
+        let both = [ov("members", |o| o.allow_speak = Some(false)), ov("beta-tester", |o| o.allow_speak = Some(true))];
+        assert!(channel_perms(&beta, &voice(false), &both).can_speak);
+        let hidden = [ov("members", |o| o.allow_view = Some(false))];
+        assert!(!channel_perms(&beta, &voice(false), &hidden).can_view);
+    }
+
+    #[test]
+    fn muted_cannot_speak_and_admins_see_everything() {
+        let m = compute_perms(&who(&["muted"]), &roles());
+        let c = channel_perms(&m, &voice(false), &[]);
+        assert!(c.can_connect && !c.can_speak && !c.can_video);
+        let a = compute_perms(&who(&["admin"]), &roles());
+        assert!(a.is_admin && a.can_disconnect_members && a.can_manage_channels);
+        let no_video = ChannelMeta { allow_video: false, ..voice(true) };
+        let c = channel_perms(&a, &no_video, &[ov("members", |o| o.allow_view = Some(false))]);
+        assert!(c.can_connect && c.can_speak && !c.can_video, "channel limits apply to admins too");
+        let moder = compute_perms(&who(&["moderator"]), &roles());
+        assert!(moder.can_mute_members && moder.can_move_members && !moder.can_disconnect_members);
+    }
 }

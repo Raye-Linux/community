@@ -112,27 +112,39 @@ async function completeSignIn() {
     statusLine.textContent = L.syncingProfile;
     await syncProfileFromRayeAccount(session, account, grant);
 
-    if (grant.first_sign_in && Array.isArray(grant.rooms) && grant.rooms.length) {
+    if (Array.isArray(grant.rooms) && grant.rooms.length) {
       statusLine.textContent = L.joiningRooms;
       const domain = session.user_id.slice(session.user_id.indexOf(":") + 1);
+      let joinedSet = new Set();
+      try {
+        const joinedRes = await json("/_matrix/client/v3/joined_rooms", "GET", undefined, {
+          Authorization: "Bearer " + session.access_token,
+        });
+        if (joinedRes && Array.isArray(joinedRes.joined_rooms)) {
+          joinedSet = new Set(joinedRes.joined_rooms);
+        }
+      } catch { /* fall back to attempting joins */ }
+
       const targets = [...grant.rooms, ...(Array.isArray(grant.subspaces) ? grant.subspaces : [])];
-      const failedRooms = [];
-      for (let i = 0; i < targets.length; i += 6) {
-        const batch = targets.slice(i, i + 6);
-        await Promise.all(batch.map(async (name) => {
-          const alias = "#" + name + ":" + domain;
-          try {
-            await json("/_matrix/client/v3/join/" + encodeURIComponent(alias), "POST", {}, {
-              Authorization: "Bearer " + session.access_token,
-            });
-          } catch {
-            if (grant.rooms.includes(name)) failedRooms.push(alias);
-          }
-        }));
-      }
-      if (failedRooms.length) {
-        statusLine.textContent = "Signed in. Could not join: " + failedRooms.join(", ");
-        await new Promise(resolve => setTimeout(resolve, 1500));
+      if (grant.first_sign_in || joinedSet.size < targets.length) {
+        const failedRooms = [];
+        for (let i = 0; i < targets.length; i += 6) {
+          const batch = targets.slice(i, i + 6);
+          await Promise.all(batch.map(async (name) => {
+            const alias = "#" + name + ":" + domain;
+            try {
+              await json("/_matrix/client/v3/join/" + encodeURIComponent(alias), "POST", {}, {
+                Authorization: "Bearer " + session.access_token,
+              });
+            } catch {
+              if (grant.rooms.includes(name)) failedRooms.push(alias);
+            }
+          }));
+        }
+        if (failedRooms.length) {
+          statusLine.textContent = "Signed in. Could not join: " + failedRooms.join(", ");
+          await new Promise(resolve => setTimeout(resolve, 1500));
+        }
       }
     }
 
@@ -156,7 +168,9 @@ async function completeSignIn() {
     const domain = session.user_id.slice(session.user_id.indexOf(":") + 1);
     const spaceAlias = encodeURIComponent("#raye-linux:" + domain);
     const generalAlias = encodeURIComponent("#general:" + domain);
-    location.replace("/cinny/#/" + spaceAlias + "/" + generalAlias);
+    const savedChannel = localStorage.getItem("raye_last_channel:" + session.user_id);
+    const targetHash = savedChannel && savedChannel.startsWith("#/") ? savedChannel : "#/" + spaceAlias + "/" + generalAlias;
+    location.replace("/cinny/" + targetHash);
   } catch (error) {
     statusLine.textContent = error.message === "404" ? L.unavailable : L.failed;
     button.disabled = false;

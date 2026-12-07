@@ -177,7 +177,7 @@ index d920507..84cf15d 100644
  
    const [result, search, resetSearch] = useAsyncSearch(
 diff --git a/src/app/features/room/RoomViewHeader.tsx b/src/app/features/room/RoomViewHeader.tsx
-index 8089b5e..9ae8446 100644
+index 8089b5e..7075900 100644
 --- a/src/app/features/room/RoomViewHeader.tsx
 +++ b/src/app/features/room/RoomViewHeader.tsx
 @@ -162,30 +162,7 @@ const RoomMenu = forwardRef<HTMLDivElement, RoomMenuProps>(({ room, requestClose
@@ -212,6 +212,74 @@ index 8089b5e..9ae8446 100644
          <MenuItem
            onClick={handleOpenSettings}
            size="300"
+@@ -224,35 +201,6 @@ const RoomMenu = forwardRef<HTMLDivElement, RoomMenuProps>(({ room, requestClose
+           )}
+         </UseStateProvider>
+       </Box>
+-      <Line variant="Surface" size="300" />
+-      <Box direction="Column" gap="100" style={{ padding: config.space.S100 }}>
+-        <UseStateProvider initial={false}>
+-          {(promptLeave, setPromptLeave) => (
+-            <>
+-              <MenuItem
+-                onClick={() => setPromptLeave(true)}
+-                variant="Critical"
+-                fill="None"
+-                size="300"
+-                after={<Icon size="100" src={Icons.ArrowGoLeft} />}
+-                radii="300"
+-                aria-pressed={promptLeave}
+-              >
+-                <Text style={{ flexGrow: 1 }} as="span" size="T300" truncate>
+-                  Leave Room
+-                </Text>
+-              </MenuItem>
+-              {promptLeave && (
+-                <LeaveRoomPrompt
+-                  roomId={room.roomId}
+-                  onDone={requestClose}
+-                  onCancel={() => setPromptLeave(false)}
+-                />
+-              )}
+-            </>
+-          )}
+-        </UseStateProvider>
+-      </Box>
+     </Menu>
+   );
+ });
+@@ -363,6 +311,7 @@ function CallButton() {
+           <FocusTrap
+             focusTrapOptions={{
+               initialFocus: false,
++                fallbackFocus: () => document.body,
+               returnFocusOnDeactivate: false,
+               onDeactivate: () => setMenuAnchor(undefined),
+               clickOutsideDeactivates: true,
+@@ -488,6 +437,7 @@ export function RoomViewHeader({ callView }: { callView?: boolean }) {
+                         <FocusTrap
+                           focusTrapOptions={{
+                             initialFocus: false,
++                fallbackFocus: () => document.body,
+                             clickOutsideDeactivates: true,
+                             onDeactivate: () => setViewTopic(false),
+                             escapeDeactivates: stopPropagation,
+@@ -582,6 +532,7 @@ export function RoomViewHeader({ callView }: { callView?: boolean }) {
+               <FocusTrap
+                 focusTrapOptions={{
+                   initialFocus: false,
++                fallbackFocus: () => document.body,
+                   returnFocusOnDeactivate: false,
+                   onDeactivate: () => setPinMenuAnchor(undefined),
+                   clickOutsideDeactivates: true,
+@@ -648,6 +599,7 @@ export function RoomViewHeader({ callView }: { callView?: boolean }) {
+               <FocusTrap
+                 focusTrapOptions={{
+                   initialFocus: false,
++                fallbackFocus: () => document.body,
+                   returnFocusOnDeactivate: false,
+                   onDeactivate: () => setMenuAnchor(undefined),
+                   clickOutsideDeactivates: true,
 diff --git a/src/app/features/room/message/Message.tsx b/src/app/features/room/message/Message.tsx
 index 2d87e9b..efb4131 100644
 --- a/src/app/features/room/message/Message.tsx
@@ -932,7 +1000,7 @@ index b5fefc9..3ec0202 100644
      []
    );
 diff --git a/src/app/hooks/usePowerLevelTags.ts b/src/app/hooks/usePowerLevelTags.ts
-index 0a6cca5..dcdd126 100644
+index 0a6cca5..6db78af 100644
 --- a/src/app/hooks/usePowerLevelTags.ts
 +++ b/src/app/hooks/usePowerLevelTags.ts
 @@ -46,29 +46,36 @@ export const getUsedPowers = (powerLevels: IPowerLevels): Set<number> => {
@@ -942,27 +1010,27 @@ index 0a6cca5..dcdd126 100644
 -  9001: {
 -    name: 'Goku',
 -    color: '#ff6a00',
--  },
++  100: {
++    name: 'Raye Team',
++    color: '#7b3cff',
+   },
 -  150: {
 -    name: 'Manager',
 -    color: '#ff6a7f',
-+  100: {
-+    name: 'Admin',
-+    color: '#7b3cff',
++  95: {
++    name: 'Bot',
++    color: '#8d55ff',
    },
 -  101: {
 -    name: 'Founder',
 -    color: '#0000ff',
-+  95: {
-+    name: 'Admin',
-+    color: '#7b3cff',
++  90: {
++    name: 'Raye Team',
++    color: '#a87bff',
    },
 -  100: {
-+  90: {
-     name: 'Admin',
+-    name: 'Admin',
 -    color: '#0088ff',
-+    color: '#7b3cff',
-+  },
 +  75: {
 +    name: 'Raye Team',
 +    color: '#a87bff',
@@ -1189,7 +1257,7 @@ index ce952bf..c51d063 100644
        }
  
 diff --git a/src/app/pages/client/SidebarNav.tsx b/src/app/pages/client/SidebarNav.tsx
-index a2e1b68..da3e2b2 100644
+index a2e1b68..a456c7d 100644
 --- a/src/app/pages/client/SidebarNav.tsx
 +++ b/src/app/pages/client/SidebarNav.tsx
 @@ -14,6 +14,7 @@ import {
@@ -1200,7 +1268,7 @@ index a2e1b68..da3e2b2 100644
    UnverifiedTab,
    SearchTab,
  } from './sidebar';
-@@ -27,15 +28,10 @@ export function SidebarNav() {
+@@ -27,16 +28,8 @@ export function SidebarNav() {
        <SidebarContent
          scrollable={
            <Scroll ref={scrollRef} variant="Background" size="0">
@@ -1209,20 +1277,21 @@ index a2e1b68..da3e2b2 100644
 -              <DirectTab />
 -            </SidebarStack>
              <SpaceTabs scrollRef={scrollRef} />
-             <SidebarStackSeparator />
-             <SidebarStack>
+-            <SidebarStackSeparator />
+-            <SidebarStack>
 -              <ExploreTab />
 -              <CreateTab />
-+              <DirectTab />
-             </SidebarStack>
+-            </SidebarStack>
++
            </Scroll>
          }
-@@ -44,8 +40,8 @@ export function SidebarNav() {
+         sticky={
+@@ -44,8 +37,7 @@ export function SidebarNav() {
              <SidebarStackSeparator />
              <SidebarStack>
                <SearchTab />
 -              <UnverifiedTab />
-               <InboxTab />
+-              <InboxTab />
 +              <StatusTab />
                <SettingsTab />
              </SidebarStack>
@@ -1336,10 +1405,10 @@ index 04edf10..e85effe 100644
      </NavEmptyCenter>
    );
 diff --git a/src/app/pages/client/home/Home.tsx b/src/app/pages/client/home/Home.tsx
-index d87db96..39385fb 100644
+index d87db96..008aa87 100644
 --- a/src/app/pages/client/home/Home.tsx
 +++ b/src/app/pages/client/home/Home.tsx
-@@ -171,11 +171,7 @@ function HomeEmpty() {
+@@ -171,21 +171,8 @@ function HomeEmpty() {
          }
          options={
            <>
@@ -1348,16 +1417,27 @@ index d87db96..39385fb 100644
 -                Create Room
 -              </Text>
 -            </Button>
+-            <Button
+-              onClick={() => navigate(getExplorePath())}
+-              variant="Secondary"
+-              fill="Soft"
+-              size="300"
+-            >
+-              <Text size="B300" truncate>
+-                Explore Community Rooms
+-              </Text>
+-            </Button>
 +            
-             <Button
-               onClick={() => navigate(getExplorePath())}
-               variant="Secondary"
++            
+           </>
+         }
+       />
 diff --git a/src/app/pages/client/sidebar/StatusTab.tsx b/src/app/pages/client/sidebar/StatusTab.tsx
 new file mode 100644
-index 0000000..62643a1
+index 0000000..102239b
 --- /dev/null
 +++ b/src/app/pages/client/sidebar/StatusTab.tsx
-@@ -0,0 +1,187 @@
+@@ -0,0 +1,188 @@
 +import React, { MouseEventHandler, useEffect, useState } from 'react';
 +import {
 +  Badge,
@@ -1448,12 +1528,13 @@ index 0000000..62643a1
 +                focusTrapOptions={{
 +                  returnFocusOnDeactivate: false,
 +                  initialFocus: false,
++                  fallbackFocus: () => document.body,
 +                  onDeactivate: () => setMenuCords(undefined),
 +                  clickOutsideDeactivates: true,
 +                  escapeDeactivates: stopPropagation,
 +                }}
 +              >
-+                <Menu>
++                <Menu tabIndex={-1}>
 +                  <Box
 +                    direction="Column"
 +                    gap="200"
@@ -1555,9 +1636,18 @@ index d44cfaa..c1b8147 100644
  export * from './SearchTab';
 +export * from './StatusTab';
 diff --git a/src/app/pages/client/space/Space.tsx b/src/app/pages/client/space/Space.tsx
-index 2a7c619..d486597 100644
+index 2a7c619..cb3e9c8 100644
 --- a/src/app/pages/client/space/Space.tsx
 +++ b/src/app/pages/client/space/Space.tsx
+@@ -139,7 +139,7 @@ const SpaceMenu = forwardRef<HTMLDivElement, SpaceMenuProps>(({ room, requestClo
+   };
+ 
+   return (
+-    <Menu ref={ref} style={{ maxWidth: toRem(160), width: '100vw' }}>
++    <Menu ref={ref} tabIndex={-1} style={{ maxWidth: toRem(160), width: '100vw' }}>
+       <Box direction="Column" gap="100" style={{ padding: config.space.S100 }}>
+         {invitePrompt && room && (
+           <InviteUserPrompt
 @@ -162,84 +162,7 @@ const SpaceMenu = forwardRef<HTMLDivElement, SpaceMenuProps>(({ room, requestClo
            </Text>
          </MenuItem>
@@ -1644,7 +1734,15 @@ index 2a7c619..d486597 100644
      </Menu>
    );
  });
-@@ -451,22 +374,6 @@ export function Space() {
+@@ -289,6 +212,7 @@ function SpaceHeader() {
+             <FocusTrap
+               focusTrapOptions={{
+                 initialFocus: false,
++                fallbackFocus: () => document.body,
+                 returnFocusOnDeactivate: false,
+                 onDeactivate: () => setMenuAnchor(undefined),
+                 clickOutsideDeactivates: true,
+@@ -451,22 +375,6 @@ export function Space() {
              />
            )}
            <NavCategory>

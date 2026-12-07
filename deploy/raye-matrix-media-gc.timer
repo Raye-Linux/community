@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Raye Community Matrix Media 100 GiB Storage Cap GC every 10 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=10min
+Unit=raye-matrix-media-gc.service
+
+[Install]
+WantedBy=timers.target

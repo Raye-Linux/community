@@ -437,9 +437,10 @@ def test_matrix_rooms_discord_parity_and_roles():
         assert required in room_aliases, f"Missing Discord parity room: {required}"
 
     # Power levels and private room access rules
+    assert mod.power_level_for("staff", [], localpart="raye-techoraye") == 100
     assert mod.power_level_for("admin", []) == 90
-    assert mod.power_level_for("staff", []) == 75
-    assert mod.power_level_for("member", ["raye-team"]) == 75
+    assert mod.power_level_for("staff", []) == 90
+    assert mod.power_level_for("member", ["raye-team"]) == 90
     assert mod.power_level_for("moderator", []) == 50
     assert mod.power_level_for("member", ["developer"]) == 25
     assert mod.power_level_for("member", [], muted=True) == -1

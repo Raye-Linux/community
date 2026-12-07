@@ -85,16 +85,24 @@ CATEGORIES = (
 )
 
 # Role labels & colors shown in the Raye Community member list and messages.
+# Raye Team is the highest role: owner (techoraye) has PL 100 so only they can
+# modify Raye Team (PL 90) and every other role.
 POWER_LEVEL_TAGS = {
-    "100": {"name": "Admin", "color": "#7b3cff"},
+    "100": {"name": "Raye Team", "color": "#7b3cff"},
     "95": {"name": "Bot", "color": "#8d55ff"},
-    "90": {"name": "Admin", "color": "#7b3cff"},
+    "90": {"name": "Raye Team", "color": "#a87bff"},
     "75": {"name": "Raye Team", "color": "#a87bff"},
     "60": {"name": "Bot", "color": "#8d55ff"},
     "50": {"name": "Moderator", "color": "#2ecc71"},
     "25": {"name": "Contributor", "color": "#38bdf8"},
     "0": {"name": "Members"},
     "-1": {"name": "Muted", "color": "#888888"},
+}
+
+OWNER_LOCALPARTS = {
+    lp.strip().lower()
+    for lp in os.environ.get("RAYE_MATRIX_OWNER", "raye-techoraye,techoraye").split(",")
+    if lp.strip()
 }
 
 DEFAULT_LOGO = Path(__file__).resolve().parent.parent / "web" / "logo.png"
@@ -159,17 +167,19 @@ def all_space_specs():
     return [(c[0], c[1], c[2], c[3]) for c in CATEGORIES]
 
 
-def power_level_for(role, badges, banned=False, muted=False):
-    """Map Raye Account role & badges to Matrix power level."""
+def power_level_for(role, badges, banned=False, muted=False, localpart=None):
+    """Map Raye Account role & badges to Matrix power level.
+    Only the owner (techoraye) receives PL 100 so only they can modify Raye Team (PL 90).
+    """
     if banned:
         return 0
     if muted:
         return -1
+    if localpart and localpart.strip().lower() in OWNER_LOCALPARTS:
+        return 100
     badge_set = set(badges or ())
-    if role == "admin":
+    if role in ("admin", "staff") or "raye-team" in badge_set:
         return 90
-    if role == "staff" or "raye-team" in badge_set:
-        return 75
     if role == "moderator" or "moderator" in badge_set:
         return 50
     if badge_set & {"developer", "translator", "designer", "contributor"}:
@@ -471,7 +481,8 @@ def sync(matrix, lock_session, only_localpart=None):
         mxid = f"@{rec['localpart']}:{matrix.domain}"
         member_meta[mxid] = rec
         desired_pl[mxid] = power_level_for(
-            rec["role"], rec["badges"], banned=rec["banned"], muted=rec["muted"]
+            rec["role"], rec["badges"], banned=rec["banned"], muted=rec["muted"],
+            localpart=rec["localpart"],
         )
 
     joined = set(matrix.call("GET", "/joined_rooms")["joined_rooms"])

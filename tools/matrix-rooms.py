@@ -248,7 +248,7 @@ def has_private_access(group, role, badges, banned=False):
     if banned or not group:
         return False
     badge_set = set(badges or ())
-    is_admin = role == "admin"
+    is_admin = role == "admin" or "admin" in badge_set
     is_staff = is_admin or role == "staff" or "raye-team" in badge_set
     is_mod = is_staff or role == "moderator" or "moderator" in badge_set
     is_dev = is_staff or "developer" in badge_set

@@ -26,7 +26,9 @@ COMMUNITY = login_bench.COMMUNITY
 MATRIX = login_bench.MATRIX
 DOMAIN = "matrix.test"
 ADMIN = "rooms-admin"
-ALIASES = ("raye-linux", *runpy.run_path(str(TOOLS / "matrix-rooms.py"))["ROOMS"])
+ROOMS_LAYOUT = runpy.run_path(str(TOOLS / "matrix-rooms.py"))
+ALIASES = ("raye-linux", *ROOMS_LAYOUT["ROOMS"])
+CATEGORIES = ROOMS_LAYOUT["CATEGORIES"]
 RESERVED_ALIAS = "reserved"
 LOCK_KEY = 1380796755
 LOCK_ERROR = "Another Matrix room sync is already running (advisory lock held)"
@@ -215,7 +217,8 @@ const page = vm.createContext({
 (async () => {
   vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), page);
   await vm.runInContext("completeSignIn()", page);
-  if (redirect !== "/cinny/#/home/") throw new Error(status.textContent);
+  if (redirect !== "/cinny/#/%23raye-linux%3Amatrix.test/%23general%3Amatrix.test")
+    throw new Error(status.textContent);
   console.log(JSON.stringify({
     grant: grant && { ...grant, token: undefined },
     joins,
@@ -268,7 +271,9 @@ def check_welcome(client, cookies, ticket_key, database, work, rooms, reserved, 
     missing = [alias for alias, room in rooms.items() if room not in joined]
     require(not missing, f"The first sign-in missed welcome rooms: {missing}")
     require(grant["rooms"] == list(ALIASES), "The token route returned unexpected welcome rooms")
-    require(first["joins"] == [f"#{alias}:{DOMAIN}" for alias in ALIASES],
+    public_subspaces = tuple(category[0] for category in CATEGORIES if category[2] == "public")
+    expected_joins = [f"#{alias}:{DOMAIN}" for alias in (*ALIASES, *public_subspaces)]
+    require(first["joins"] == expected_joins,
             f"The page did not join the welcome aliases in order: {first['joins']}")
 
     off_topic = rooms["off-topic"]
@@ -323,25 +328,60 @@ def check_provision(client, token, env):
     rooms = {alias: resolve(client, token, alias) for alias in ALIASES}
     require(len(set(rooms.values())) == len(ALIASES) and rooms["raye-linux"] == space,
             f"Provision did not resolve one distinct space and five rooms: {rooms}")
+    all_aliases = {
+        "raye-linux",
+        *(category[0] for category in CATEGORIES),
+        *(room[0] for category in CATEGORIES for room in category[4]),
+    }
+    layout = {alias: resolve(client, token, alias) for alias in all_aliases}
     after = joined_rooms(client, token)
-    require(after - before == set(rooms.values()) and before <= after,
+    require(after - before == set(layout.values()) and before <= after,
             f"Unexpected joined room changes during provision: {after - before}")
-    check_public(client, token, rooms)
-    for alias, room in rooms.items():
+    public_rooms = {
+        alias: layout[alias]
+        for alias in all_aliases
+        if alias == "raye-linux"
+        or any(category[0] == alias and category[2] == "public" for category in CATEGORIES)
+        or any(room[0] == alias and room[3] == "public"
+               for category in CATEGORIES for room in category[4])
+    }
+    check_public(client, token, public_rooms)
+    for alias, room in layout.items():
         creation = matrix(client, f"/rooms/{segment(room)}/state/m.room.create", token=token)
         require(creation.get("room_version") == "11", f"Wrong room version for #{alias}: {creation}")
-        expected_type = "m.space" if alias == "raye-linux" else None
+        expected_type = "m.space" if alias == "raye-linux" or any(
+            category[0] == alias for category in CATEGORIES
+        ) else None
         require(creation.get("type") == expected_type, f"Wrong room type for #{alias}: {creation}")
 
     state = matrix(client, f"/rooms/{segment(space)}/state", token=token)
     children = {event["state_key"]: event["content"] for event in state
                 if event["type"] == "m.space.child" and event["content"]}
-    expected_children = {rooms[alias]: {"via": [DOMAIN], "order": str(index), "suggested": True}
-                         for index, alias in enumerate(ALIASES[1:])}
+    expected_children = {
+        layout[category[0]]: {
+            "via": [DOMAIN], "order": f"{index:02d}", "suggested": category[2] == "public",
+        }
+        for index, category in enumerate(CATEGORIES)
+    }
     require(children == expected_children, f"Unexpected space links: {children}")
+    for category in CATEGORIES:
+        alias, _name, _visibility, _access, category_rooms = category
+        category_state = matrix(client, f"/rooms/{segment(layout[alias])}/state", token=token)
+        category_children = {
+            event["state_key"]: event["content"] for event in category_state
+            if event["type"] == "m.space.child" and event["content"]
+        }
+        expected_category_children = {
+            layout[room[0]]: {
+                "via": [DOMAIN], "order": f"{index:02d}", "suggested": room[3] == "public",
+            }
+            for index, room in enumerate(category_rooms)
+        }
+        require(category_children == expected_category_children,
+                f"Unexpected room links in #{alias}: {category_children}")
 
     require(run_rooms("provision", env) == space, "Second provision returned a different space")
-    require({alias: resolve(client, token, alias) for alias in ALIASES} == rooms
+    require({alias: resolve(client, token, alias) for alias in all_aliases} == layout
             and joined_rooms(client, token) == after,
             "Second provision changed room IDs or created extra rooms")
 

@@ -2449,6 +2449,21 @@ index 84eecf7..a2922a6 100644
                  </Text>
                  <Button variant="Critical" onClick={retry}>
                    <Text as="span" size="B400">
+diff --git a/src/app/pages/client/SyncStatus.tsx b/src/app/pages/client/SyncStatus.tsx
+index 9cd4b0b..70ce744 100644
+--- a/src/app/pages/client/SyncStatus.tsx
++++ b/src/app/pages/client/SyncStatus.tsx
+@@ -31,9 +31,7 @@ export function SyncStatus({ mx }: SyncStatusProps) {
+   );
+ 
+   if (
+-    (stateData.current === SyncState.Prepared ||
+-      stateData.current === SyncState.Syncing ||
+-      stateData.current === SyncState.Catchup) &&
++    (stateData.current === SyncState.Prepared || stateData.current === SyncState.Catchup) &&
+     stateData.previous !== SyncState.Syncing
+   ) {
+     return (
 diff --git a/src/app/pages/client/WelcomePage.tsx b/src/app/pages/client/WelcomePage.tsx
 index 6a25392..13dd68d 100644
 --- a/src/app/pages/client/WelcomePage.tsx

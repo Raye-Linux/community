@@ -27,7 +27,7 @@ LOG = logging.getLogger(__name__)
 CONTEXT_TTL = timedelta(minutes=15)
 MAX_CONVERSATIONS = 512
 MAX_OUTPUT = 768
-CLAUDE_MODEL = os.environ.get("RAYE_AI_CLAUDE_MODEL", "claude-haiku-5-5")
+CLAUDE_MODEL = os.environ.get("RAYE_AI_CLAUDE_MODEL", "claude-sonnet-5-5")
 
 POLICY = """You are Raye Assistant, the official automated Raye Linux community support assistant on Raye Community.
 Answer in the same language as the user (English or French; default to English if unclear). Use a few friendly sentences and at most 500 words.

@@ -442,7 +442,12 @@ def test_matrix_rooms_discord_parity_and_roles():
     assert mod.power_level_for("staff", []) == 90
     assert mod.power_level_for("member", ["raye-team"]) == 90
     assert mod.power_level_for("moderator", []) == 50
-    assert mod.power_level_for("member", ["developer"]) == 25
+    assert mod.power_level_for("member", ["developer"]) == 40
+    assert mod.power_level_for("member", ["translator"]) == 35
+    assert mod.power_level_for("member", ["designer"]) == 30
+    assert mod.power_level_for("member", ["contributor"]) == 25
+    assert mod.power_level_for("member", ["beta-tester"]) == 15
+    assert mod.power_level_for("member", ["og-tester"]) == 10
     assert mod.power_level_for("member", [], muted=True) == -1
     assert mod.power_level_for("staff", [], banned=True) == 0
 

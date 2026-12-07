@@ -22,6 +22,19 @@ index ce55099..cf107c3 100644
  
            {invitePrompt && (
              <InviteUserPrompt room={room} requestClose={() => setInvitePrompt(false)} />
+diff --git a/src/app/components/splash-screen/SplashScreen.tsx b/src/app/components/splash-screen/SplashScreen.tsx
+index 27adadb..d97e784 100644
+--- a/src/app/components/splash-screen/SplashScreen.tsx
++++ b/src/app/components/splash-screen/SplashScreen.tsx
+@@ -21,7 +21,7 @@ export function SplashScreen({ children }: SplashScreenProps) {
+         justifyContent="Center"
+       >
+         <Text size="H2" align="Center">
+-          Cinny
++          Raye Linux
+         </Text>
+       </Box>
+     </Box>
 diff --git a/src/app/components/user-profile/UserHero.tsx b/src/app/components/user-profile/UserHero.tsx
 index 0e7fb74..9beb72b 100644
 --- a/src/app/components/user-profile/UserHero.tsx
@@ -1384,6 +1397,19 @@ index e982a79..0976c94 100644
        </SequenceCard>
      </Box>
    );
+diff --git a/src/app/features/settings/notifications/SystemNotification.tsx b/src/app/features/settings/notifications/SystemNotification.tsx
+index e0df06d..7961a4a 100644
+--- a/src/app/features/settings/notifications/SystemNotification.tsx
++++ b/src/app/features/settings/notifications/SystemNotification.tsx
+@@ -27,7 +27,7 @@ function EmailNotification() {
+             device_display_name: email,
+             lang: 'en',
+             data: {
+-              brand: 'Cinny',
++              brand: 'Raye Linux',
+             },
+             append: true,
+           });
 diff --git a/src/app/features/space-settings/SpaceSettings.tsx b/src/app/features/space-settings/SpaceSettings.tsx
 index b5fefc9..3ec0202 100644
 --- a/src/app/features/space-settings/SpaceSettings.tsx
@@ -1401,40 +1427,30 @@ index b5fefc9..3ec0202 100644
      []
    );
 diff --git a/src/app/hooks/usePowerLevelTags.ts b/src/app/hooks/usePowerLevelTags.ts
-index 0a6cca5..6db78af 100644
+index 0a6cca5..9e07b9e 100644
 --- a/src/app/hooks/usePowerLevelTags.ts
 +++ b/src/app/hooks/usePowerLevelTags.ts
-@@ -46,29 +46,36 @@ export const getUsedPowers = (powerLevels: IPowerLevels): Set<number> => {
+@@ -46,29 +46,44 @@ export const getUsedPowers = (powerLevels: IPowerLevels): Set<number> => {
  };
  
  const DEFAULT_TAGS: PowerLevelTags = {
 -  9001: {
 -    name: 'Goku',
 -    color: '#ff6a00',
-+  100: {
-+    name: 'Raye Team',
-+    color: '#7b3cff',
-   },
+-  },
 -  150: {
 -    name: 'Manager',
 -    color: '#ff6a7f',
-+  95: {
-+    name: 'Bot',
-+    color: '#8d55ff',
-   },
+-  },
 -  101: {
 -    name: 'Founder',
 -    color: '#0000ff',
-+  90: {
-+    name: 'Raye Team',
-+    color: '#a87bff',
-   },
--  100: {
+-  },
+   100: {
 -    name: 'Admin',
 -    color: '#0088ff',
-+  75: {
 +    name: 'Raye Team',
-+    color: '#a87bff',
++    color: '#7b3cff',
 +  },
 +  60: {
 +    name: 'Bot',
@@ -1445,9 +1461,29 @@ index 0a6cca5..6db78af 100644
 -    color: '#1fd81f',
 +    color: '#2ecc71',
 +  },
++  40: {
++    name: 'Developer',
++    color: '#38bdf8',
++  },
++  35: {
++    name: 'Translator',
++    color: '#f59e0b',
++  },
++  30: {
++    name: 'Designer',
++    color: '#ec4899',
++  },
 +  25: {
 +    name: 'Contributor',
-+    color: '#38bdf8',
++    color: '#06b6d4',
++  },
++  15: {
++    name: 'Beta Tester',
++    color: '#a855f7',
++  },
++  10: {
++    name: 'OG Tester',
++    color: '#eab308',
    },
    0: {
 -    name: 'Member',
@@ -1456,6 +1492,15 @@ index 0a6cca5..6db78af 100644
    },
    [-1]: {
      name: 'Muted',
+@@ -107,6 +122,8 @@ export const usePowerLevelTags = (room: Room, powerLevels: IPowerLevels): PowerL
+   return powerLevelTags;
+ };
+ 
++const normalizeRayePower = (p: number) => (p === 95 ? 60 : p >= 75 ? 100 : p);
++
+ export const getPowerLevelTag = (
+   powerLevelTags: PowerLevelTags,
+   powerLevel: number
 diff --git a/src/app/pages/auth/AuthFooter.tsx b/src/app/pages/auth/AuthFooter.tsx
 index b0b9431..9b2be6a 100644
 --- a/src/app/pages/auth/AuthFooter.tsx
@@ -1565,6 +1610,72 @@ index 3943f42..ed9e756 100644
                      )}
                    >
                      {(specVersions) => (
+diff --git a/src/app/pages/auth/login/PasswordLoginForm.tsx b/src/app/pages/auth/login/PasswordLoginForm.tsx
+index 62f46dd..1b5d275 100644
+--- a/src/app/pages/auth/login/PasswordLoginForm.tsx
++++ b/src/app/pages/auth/login/PasswordLoginForm.tsx
+@@ -133,7 +133,7 @@ export function PasswordLoginForm({ defaultUsername, defaultEmail }: PasswordLog
+         user: username,
+       },
+       password,
+-      initial_device_display_name: 'Cinny Web',
++      initial_device_display_name: 'Raye Community Web',
+     });
+   };
+ 
+@@ -151,7 +151,7 @@ export function PasswordLoginForm({ defaultUsername, defaultEmail }: PasswordLog
+         user: mxIdUsername,
+       },
+       password,
+-      initial_device_display_name: 'Cinny Web',
++      initial_device_display_name: 'Raye Community Web',
+     });
+   };
+   const handleEmailLogin = (email: string, password: string) => {
+@@ -163,7 +163,7 @@ export function PasswordLoginForm({ defaultUsername, defaultEmail }: PasswordLog
+         address: email,
+       },
+       password,
+-      initial_device_display_name: 'Cinny Web',
++      initial_device_display_name: 'Raye Community Web',
+     });
+   };
+ 
+diff --git a/src/app/pages/auth/login/TokenLogin.tsx b/src/app/pages/auth/login/TokenLogin.tsx
+index 761d5dc..2b6e6fe 100644
+--- a/src/app/pages/auth/login/TokenLogin.tsx
++++ b/src/app/pages/auth/login/TokenLogin.tsx
+@@ -57,7 +57,7 @@ export function TokenLogin({ token }: TokenLoginProps) {
+     startLogin(baseUrl, {
+       type: 'm.login.token',
+       token,
+-      initial_device_display_name: 'Cinny Web',
++      initial_device_display_name: 'Raye Community Web',
+     });
+   }, [baseUrl, token, startLogin]);
+ 
+diff --git a/src/app/pages/auth/register/PasswordRegisterForm.tsx b/src/app/pages/auth/register/PasswordRegisterForm.tsx
+index 9f17342..e3bc22e 100644
+--- a/src/app/pages/auth/register/PasswordRegisterForm.tsx
++++ b/src/app/pages/auth/register/PasswordRegisterForm.tsx
+@@ -109,7 +109,7 @@ function RegisterUIAFlow({
+         auth: authDict,
+         password,
+         username,
+-        initial_device_display_name: 'Cinny Web',
++        initial_device_display_name: 'Raye Community Web',
+       });
+     },
+     [onRegister, formData]
+@@ -250,7 +250,7 @@ export function PasswordRegisterForm({
+       auth: {
+         session: authData.session,
+       },
+-      initial_device_display_name: 'Cinny Web',
++      initial_device_display_name: 'Raye Community Web',
+     });
+   };
+ 
 diff --git a/src/app/pages/client/ClientNonUIFeatures.tsx b/src/app/pages/client/ClientNonUIFeatures.tsx
 index ce952bf..c51d063 100644
 --- a/src/app/pages/client/ClientNonUIFeatures.tsx

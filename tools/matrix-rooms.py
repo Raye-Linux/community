@@ -85,16 +85,17 @@ CATEGORIES = (
 )
 
 # Role labels & colors shown in the Raye Community member list and messages.
-# Raye Team is the highest role: owner (techoraye) has PL 100 so only they can
-# modify Raye Team (PL 90) and every other role.
+# Exactly ONE tag per role (no duplicate Raye Team or Bot entries).
 POWER_LEVEL_TAGS = {
     "100": {"name": "Raye Team", "color": "#7b3cff"},
-    "95": {"name": "Bot", "color": "#8d55ff"},
-    "90": {"name": "Raye Team", "color": "#a87bff"},
-    "75": {"name": "Raye Team", "color": "#a87bff"},
     "60": {"name": "Bot", "color": "#8d55ff"},
     "50": {"name": "Moderator", "color": "#2ecc71"},
-    "25": {"name": "Contributor", "color": "#38bdf8"},
+    "40": {"name": "Developer", "color": "#38bdf8"},
+    "35": {"name": "Translator", "color": "#f59e0b"},
+    "30": {"name": "Designer", "color": "#ec4899"},
+    "25": {"name": "Contributor", "color": "#06b6d4"},
+    "15": {"name": "Beta Tester", "color": "#a855f7"},
+    "10": {"name": "OG Tester", "color": "#eab308"},
     "0": {"name": "Members"},
     "-1": {"name": "Muted", "color": "#888888"},
 }
@@ -224,8 +225,18 @@ def power_level_for(role, badges, banned=False, muted=False, localpart=None):
         return 90
     if role == "moderator" or "moderator" in badge_set:
         return 50
-    if badge_set & {"developer", "translator", "designer", "contributor"}:
+    if "developer" in badge_set:
+        return 40
+    if "translator" in badge_set:
+        return 35
+    if "designer" in badge_set:
+        return 30
+    if "contributor" in badge_set:
         return 25
+    if badge_set & {"beta-tester", "beta-tester-dev"}:
+        return 15
+    if "og-tester" in badge_set:
+        return 10
     return 0
 
 

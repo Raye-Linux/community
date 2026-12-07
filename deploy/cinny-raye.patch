@@ -7,6 +7,59 @@ index ec8a41d..a132a22 100644
 -  base: '/',
 +  base: '/cinny/',
  };
+diff --git a/src/app/components/editor/autocomplete/UserMentionAutocomplete.tsx b/src/app/components/editor/autocomplete/UserMentionAutocomplete.tsx
+index 7a8012e..7880e31 100644
+--- a/src/app/components/editor/autocomplete/UserMentionAutocomplete.tsx
++++ b/src/app/components/editor/autocomplete/UserMentionAutocomplete.tsx
+@@ -119,8 +119,13 @@ export function UserMentionAutocomplete({
+ 
+   useKeyDown(window, (evt: KeyboardEvent) => {
+     onTabPress(evt, () => {
+-      if (query.text === 'room') {
+-        handleAutocomplete(roomAliasOrId, '@room');
++      const qLow = query.text.toLowerCase();
++      if (qLow === 'everyone' || qLow === 'room') {
++        handleAutocomplete(roomAliasOrId, '@everyone');
++        return;
++      }
++      if (qLow === 'here') {
++        handleAutocomplete(roomAliasOrId, '@here');
+         return;
+       }
+       if (autoCompleteMembers.length === 0) {
+@@ -138,10 +143,17 @@ export function UserMentionAutocomplete({
+ 
+   return (
+     <AutocompleteMenu headerContent={<Text size="L400">Mentions</Text>} requestClose={requestClose}>
+-      {query.text === 'room' && (
++      {('everyone'.startsWith(query.text.toLowerCase()) || query.text.toLowerCase() === 'room') && (
++        <UnknownMentionItem
++          userId={roomAliasOrId}
++          name="@everyone"
++          handleAutocomplete={handleAutocomplete}
++        />
++      )}
++      {'here'.startsWith(query.text.toLowerCase()) && (
+         <UnknownMentionItem
+           userId={roomAliasOrId}
+-          name="@room"
++          name="@here"
+           handleAutocomplete={handleAutocomplete}
+         />
+       )}
+diff --git a/src/app/components/editor/output.ts b/src/app/components/editor/output.ts
+index 2942a83..d4d03da 100644
+--- a/src/app/components/editor/output.ts
++++ b/src/app/components/editor/output.ts
+@@ -212,7 +212,7 @@ export const getMentions = (mx: MatrixClient, roomId: string, editor: Editor): M
+     if (node.type === BlockType.CodeBlock) return;
+ 
+     if (node.type === BlockType.Mention) {
+-      if (node.name === '@room') {
++      if (node.name === '@room' || node.name === '@everyone' || node.name === '@here') {
+         mentionData.room = true;
+       }
+ 
 diff --git a/src/app/components/room-intro/RoomIntro.tsx b/src/app/components/room-intro/RoomIntro.tsx
 index ce55099..cf107c3 100644
 --- a/src/app/components/room-intro/RoomIntro.tsx
@@ -114,6 +167,19 @@ index 8601c36..f1806e4 100644
      ],
      []
    );
+diff --git a/src/app/features/room-settings/permissions/usePermissionItems.ts b/src/app/features/room-settings/permissions/usePermissionItems.ts
+index d0500b8..bd33312 100644
+--- a/src/app/features/room-settings/permissions/usePermissionItems.ts
++++ b/src/app/features/room-settings/permissions/usePermissionItems.ts
+@@ -30,7 +30,7 @@ export const usePermissionGroups = (): PermissionGroup[] => {
+             notification: true,
+             key: 'room',
+           },
+-          name: 'Ping @room',
++          name: 'Ping @everyone / @here',
+         },
+         {
+           location: {
 diff --git a/src/app/features/room/MembersDrawer.tsx b/src/app/features/room/MembersDrawer.tsx
 index d920507..5b1e842 100644
 --- a/src/app/features/room/MembersDrawer.tsx
@@ -540,6 +606,20 @@ index 0000000..821e14c
 +    </Box>
 +  );
 +}
+diff --git a/src/app/features/room/RoomInput.tsx b/src/app/features/room/RoomInput.tsx
+index 4667542..9aa377a 100644
+--- a/src/app/features/room/RoomInput.tsx
++++ b/src/app/features/room/RoomInput.tsx
+@@ -343,6 +343,9 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
+       const body = plainText;
+       const formattedBody = customHtml;
+       const mentionData = getMentions(mx, roomId, editor);
++      if (/(^|\s)@(everyone|here|room)\b/i.test(body)) {
++        mentionData.room = true;
++      }
+ 
+       const content: IContent = {
+         msgtype: msgType,
 diff --git a/src/app/features/room/RoomTimeline.tsx b/src/app/features/room/RoomTimeline.tsx
 index c533528..b540b53 100644
 --- a/src/app/features/room/RoomTimeline.tsx
@@ -1397,6 +1477,28 @@ index e982a79..0976c94 100644
        </SequenceCard>
      </Box>
    );
+diff --git a/src/app/features/settings/notifications/SpecialMessages.tsx b/src/app/features/settings/notifications/SpecialMessages.tsx
+index cbebf64..0322047 100644
+--- a/src/app/features/settings/notifications/SpecialMessages.tsx
++++ b/src/app/features/settings/notifications/SpecialMessages.tsx
+@@ -190,7 +190,7 @@ export function SpecialMessagesNotifications() {
+         gap="400"
+       >
+         <SettingTile
+-          title="Mention @room"
++          title="Mention @everyone / @here"
+           after={
+             <MentionModeSwitcher
+               pushRules={pushRules}
+@@ -207,7 +207,7 @@ export function SpecialMessagesNotifications() {
+         gap="400"
+       >
+         <SettingTile
+-          title="Contains @room"
++          title="Contains @everyone / @here"
+           after={
+             <MentionModeSwitcher
+               pushRules={pushRules}
 diff --git a/src/app/features/settings/notifications/SystemNotification.tsx b/src/app/features/settings/notifications/SystemNotification.tsx
 index e0df06d..7961a4a 100644
 --- a/src/app/features/settings/notifications/SystemNotification.tsx

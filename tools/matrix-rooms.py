@@ -596,6 +596,13 @@ def sync(matrix, lock_session, only_localpart=None):
                 raise RuntimeError("Lost the PostgreSQL advisory lock during Matrix room sync")
             levels["users"] = users
             matrix.state(room, "m.room.power_levels", data=levels)
+        # Keep identical Discord role tags across every single room & space
+        current_tags = matrix.state(room, "in.cinny.room.power_level_tags", missing=True)
+        if current_tags != POWER_LEVEL_TAGS:
+            try:
+                matrix.state(room, "in.cinny.room.power_level_tags", data=POWER_LEVEL_TAGS)
+            except RuntimeError:
+                pass
 
 
 def main():

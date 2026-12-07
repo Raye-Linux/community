@@ -895,9 +895,9 @@ class StaffBot:
         reason = None
         low = body.lower()
 
-        # 1. Anti-mass mention (@room)
-        if "@room" in low:
-            reason = "Unauthorized @room mention"
+        # 1. Anti-mass mention (@room, @everyone, @here)
+        if any(tok in low for tok in ("@room", "@everyone", "@here")):
+            reason = "Unauthorized @everyone / @here mention"
 
         # 2. Anti-external invite / phishing links (allow discord.gg/rayelinux)
         if not reason:

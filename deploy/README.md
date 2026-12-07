@@ -47,3 +47,23 @@ Complete production deployment and Discord cutover guide for Raye Community on M
 8. **Replace Discord:**
    - Merge the `website` cutover branch (`feat/replace-discord-with-matrix`) so `rayelinux.com` points Community links, live member counters, and AI support referrals to `https://community.rayelinux.com`.
    - Post the migration announcement in Discord `#announcements`, lock Discord channels read-only, and disable `raye-discord-ai.service` once everyone has moved.
+
+## Voice channels, DMs and calls (P2P)
+
+- **Media never goes through the server.** `raye-community` only carries signaling on
+  `/api/call/ws` (nginx must keep proxying WebSocket upgrades under `/api/`). Media is
+  DTLS-SRTP peer to peer; in large calls, consenting desktop peers may forward for others
+  (hop-by-hop encryption, not end-to-end — the UI says so).
+- **Authorization:** every call join is checked server-side (DM participants, or the voice
+  channel's `can_connect` + user limit) **and** against Matrix room membership with
+  `RAYE_MATRIX_ADMIN_TOKEN`. Without that token every join is refused (fails closed).
+- **Voice channels** are Matrix rooms of type `org.matrix.msc3417.call` provisioned by
+  `matrix-rooms.py provision` (category *Voice Channels* + private *Staff Voice*); their
+  limits live in `channel_metadata` (migration `0007`) and the `com.rayelinux.channel_meta`
+  state event.
+- **TURN (optional):** set `RAYE_COMMUNITY_TURN_URLS` and `RAYE_COMMUNITY_TURN_SECRET`
+  (coturn `use-auth-secret`); credentials are short-lived HMAC-SHA1.
+- **Web client:** everything is native in the Cinny patch (`src/app/features/raye-voice`);
+  the old injected `raye-discord-suite.js` / `raye-server-settings.js` are gone.
+- **Bench:** `RAYE_COMMUNITY_TEST_DB=... python3 tools/e2e/harness.py BINARY tuwunel.deb DIST OUT -- smoke dm crud mesh:5 hybrid:10 failover:10`
+  (Playwright in `~/.cache/raye-dev/e2e`, or set `E2E_NODE_MODULES`).

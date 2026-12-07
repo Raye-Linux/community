@@ -664,6 +664,168 @@ index 0000000..821e14c
 +    </Box>
 +  );
 +}
+diff --git a/src/app/features/room/Room.tsx b/src/app/features/room/Room.tsx
+index ae42da8..8023780 100644
+--- a/src/app/features/room/Room.tsx
++++ b/src/app/features/room/Room.tsx
+@@ -1,13 +1,14 @@
+-import React, { useCallback } from 'react';
++import React, { useCallback, useEffect } from 'react';
+ import { Box, Line } from 'folds';
+ import { useParams } from 'react-router-dom';
+ import { isKeyHotkey } from 'is-hotkey';
+-import { useAtomValue } from 'jotai';
++import { useAtom, useAtomValue } from 'jotai';
+ import { RoomView } from './RoomView';
+ import { MembersDrawer } from './MembersDrawer';
+ import { ScreenSize, useScreenSizeContext } from '../../hooks/useScreenSize';
+ import { useSetting } from '../../state/hooks/settings';
+ import { settingsAtom } from '../../state/settings';
++import { mobileDrawerAtom } from '../../state/mobileDrawer';
+ import { PowerLevelsContextProvider, usePowerLevels } from '../../hooks/usePowerLevels';
+ import { useRoom } from '../../hooks/useRoom';
+ import { useKeyDown } from '../../hooks/useKeyDown';
+@@ -32,24 +33,94 @@ export function Room() {
+ 
+   const [isDrawer] = useSetting(settingsAtom, 'isPeopleDrawer');
+   const [hideActivity] = useSetting(settingsAtom, 'hideActivity');
++  const [mobileDrawer, setMobileDrawer] = useAtom(mobileDrawerAtom);
+   const screenSize = useScreenSizeContext();
+   const powerLevels = usePowerLevels(room);
+   const members = useRoomMembers(mx, room.roomId);
+   const chat = useAtomValue(callChatAtom);
+ 
++  useEffect(() => {
++    setMobileDrawer('none');
++  }, [room.roomId, setMobileDrawer]);
++
++  // Smooth Discord-style horizontal swipe gestures on mobile & tablet:
++  // Swipe right -> open channels (or close members); swipe left -> open members (or close channels).
++  useEffect(() => {
++    if (screenSize === ScreenSize.Desktop) return undefined;
++
++    let startX = 0;
++    let startY = 0;
++    let startTime = 0;
++    let tracking = false;
++
++    const onTouchStart = (e: TouchEvent) => {
++      if (e.touches.length !== 1) {
++        tracking = false;
++        return;
++      }
++      const target = e.target as HTMLElement | null;
++      if (target && target.closest('pre, code, table, input[type="range"], [data-no-swipe]')) {
++        tracking = false;
++        return;
++      }
++      startX = e.touches[0].clientX;
++      startY = e.touches[0].clientY;
++      startTime = Date.now();
++      tracking = true;
++    };
++
++    const onTouchEnd = (e: TouchEvent) => {
++      if (!tracking || e.changedTouches.length === 0) return;
++      tracking = false;
++
++      const dx = e.changedTouches[0].clientX - startX;
++      const dy = e.changedTouches[0].clientY - startY;
++      const dt = Date.now() - startTime;
++      const absX = Math.abs(dx);
++      const absY = Math.abs(dy);
++
++      if (dt > 700 || absX < 52 || absX < absY * 1.35) return;
++
++      setMobileDrawer((cur) => {
++        if (dx > 0) {
++          // Swiped right
++          if (cur === 'members') return 'none';
++          if (cur === 'none' && screenSize === ScreenSize.Mobile) return 'channels';
++          return cur;
++        }
++        // Swiped left
++        if (cur === 'channels') return 'none';
++        if (cur === 'none') return 'members';
++        return cur;
++      });
++    };
++
++    window.addEventListener('touchstart', onTouchStart, { passive: true });
++    window.addEventListener('touchend', onTouchEnd, { passive: true });
++    return () => {
++      window.removeEventListener('touchstart', onTouchStart);
++      window.removeEventListener('touchend', onTouchEnd);
++    };
++  }, [screenSize, setMobileDrawer]);
++
+   useKeyDown(
+     window,
+     useCallback(
+       (evt) => {
+         if (isKeyHotkey('escape', evt)) {
++          if (mobileDrawer !== 'none') {
++            setMobileDrawer('none');
++            return;
++          }
+           markAsRead(mx, room.roomId, hideActivity);
+         }
+       },
+-      [mx, room.roomId, hideActivity]
++      [mx, room.roomId, hideActivity, mobileDrawer, setMobileDrawer]
+     )
+   );
+ 
+   const callView = callEmbed?.roomId === room.roomId || room.isCallRoom() || callMembers.length > 0;
++  const mobileMembersOpen = !callView && screenSize !== ScreenSize.Desktop && mobileDrawer === 'members';
+ 
+   return (
+     <PowerLevelsContextProvider value={powerLevels}>
+@@ -85,6 +156,44 @@ export function Room() {
+             <MembersDrawer key={room.roomId} room={room} members={members} />
+           </>
+         )}
++        {!callView && screenSize !== ScreenSize.Desktop && (
++          <>
++            <div
++              aria-hidden={!mobileMembersOpen}
++              onClick={() => setMobileDrawer('none')}
++              style={{
++                position: 'fixed',
++                inset: 0,
++                zIndex: 890,
++                backgroundColor: 'rgba(0, 0, 0, 0.58)',
++                opacity: mobileMembersOpen ? 1 : 0,
++                pointerEvents: mobileMembersOpen ? 'auto' : 'none',
++                transition: 'opacity 200ms ease',
++              }}
++            />
++            <div
++              aria-hidden={!mobileMembersOpen}
++              style={{
++                position: 'fixed',
++                top: 0,
++                bottom: 0,
++                right: 0,
++                width: 'min(84vw, 290px)',
++                height: '100dvh',
++                zIndex: 900,
++                display: 'flex',
++                backgroundColor: '#121116',
++                boxShadow: mobileMembersOpen ? '-10px 0 32px rgba(0, 0, 0, 0.65)' : 'none',
++                transform: mobileMembersOpen ? 'translate3d(0, 0, 0)' : 'translate3d(105%, 0, 0)',
++                transition: 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
++                willChange: 'transform',
++                pointerEvents: mobileMembersOpen ? 'auto' : 'none',
++              }}
++            >
++              <MembersDrawer key={room.roomId} room={room} members={members} />
++            </div>
++          </>
++        )}
+       </Box>
+     </PowerLevelsContextProvider>
+   );
 diff --git a/src/app/features/room/RoomInput.tsx b/src/app/features/room/RoomInput.tsx
 index 4667542..9aa377a 100644
 --- a/src/app/features/room/RoomInput.tsx
@@ -729,10 +891,19 @@ index a4f0d7a..08411de 100644
            key={roomId}
            room={room}
 diff --git a/src/app/features/room/RoomViewHeader.tsx b/src/app/features/room/RoomViewHeader.tsx
-index 8089b5e..7075900 100644
+index 8089b5e..93226b4 100644
 --- a/src/app/features/room/RoomViewHeader.tsx
 +++ b/src/app/features/room/RoomViewHeader.tsx
-@@ -162,30 +162,7 @@ const RoomMenu = forwardRef<HTMLDivElement, RoomMenuProps>(({ room, requestClose
+@@ -34,6 +34,8 @@ import { StateEvent } from '../../../types/matrix/room';
+ import { useMatrixClient } from '../../hooks/useMatrixClient';
+ import { useIsDirectRoom, useRoom } from '../../hooks/useRoom';
+ import { useSetting } from '../../state/hooks/settings';
++import { useAtom } from 'jotai';
++import { mobileDrawerAtom } from '../../state/mobileDrawer';
+ import { settingsAtom } from '../../state/settings';
+ import { useSpaceOptionally } from '../../hooks/useSpace';
+ import { getHomeSearchPath, getSpaceSearchPath, withSearchParam } from '../../pages/pathUtils';
+@@ -162,30 +164,7 @@ const RoomMenu = forwardRef<HTMLDivElement, RoomMenuProps>(({ room, requestClose
        </Box>
        <Line variant="Surface" size="300" />
        <Box direction="Column" gap="100" style={{ padding: config.space.S100 }}>
@@ -764,7 +935,7 @@ index 8089b5e..7075900 100644
          <MenuItem
            onClick={handleOpenSettings}
            size="300"
-@@ -224,35 +201,6 @@ const RoomMenu = forwardRef<HTMLDivElement, RoomMenuProps>(({ room, requestClose
+@@ -224,35 +203,6 @@ const RoomMenu = forwardRef<HTMLDivElement, RoomMenuProps>(({ room, requestClose
            )}
          </UseStateProvider>
        </Box>
@@ -800,7 +971,7 @@ index 8089b5e..7075900 100644
      </Menu>
    );
  });
-@@ -363,6 +311,7 @@ function CallButton() {
+@@ -363,6 +313,7 @@ function CallButton() {
            <FocusTrap
              focusTrapOptions={{
                initialFocus: false,
@@ -808,7 +979,43 @@ index 8089b5e..7075900 100644
                returnFocusOnDeactivate: false,
                onDeactivate: () => setMenuAnchor(undefined),
                clickOutsideDeactivates: true,
-@@ -488,6 +437,7 @@ export function RoomViewHeader({ callView }: { callView?: boolean }) {
+@@ -416,6 +367,7 @@ export function RoomViewHeader({ callView }: { callView?: boolean }) {
+     : undefined;
+ 
+   const [peopleDrawer, setPeopleDrawer] = useSetting(settingsAtom, 'isPeopleDrawer');
++  const [mobileDrawer, setMobileDrawer] = useAtom(mobileDrawerAtom);
+ 
+   const handleSearchClick = () => {
+     const searchParams: _SearchPathSearchParams = {
+@@ -452,15 +404,18 @@ export function RoomViewHeader({ callView }: { callView?: boolean }) {
+     >
+       <Box grow="Yes" gap="300">
+         {screenSize === ScreenSize.Mobile && (
+-          <BackRouteHandler>
+-            {(onBack) => (
+-              <Box shrink="No" alignItems="Center">
+-                <IconButton fill="None" onClick={onBack}>
+-                  <Icon src={Icons.ArrowLeft} />
+-                </IconButton>
+-              </Box>
+-            )}
+-          </BackRouteHandler>
++          <Box shrink="No" alignItems="Center">
++            <IconButton
++              fill="None"
++              aria-label="Channels"
++              aria-pressed={mobileDrawer === 'channels'}
++              onClick={() =>
++                setMobileDrawer((cur) => (cur === 'channels' ? 'none' : 'channels'))
++              }
++            >
++              <Icon src={Icons.ArrowLeft} />
++            </IconButton>
++          </Box>
+         )}
+         <Box grow="Yes" alignItems="Center" gap="300">
+           {screenSize !== ScreenSize.Mobile && (
+@@ -488,6 +443,7 @@ export function RoomViewHeader({ callView }: { callView?: boolean }) {
                          <FocusTrap
                            focusTrapOptions={{
                              initialFocus: false,
@@ -816,7 +1023,7 @@ index 8089b5e..7075900 100644
                              clickOutsideDeactivates: true,
                              onDeactivate: () => setViewTopic(false),
                              escapeDeactivates: stopPropagation,
-@@ -582,6 +532,7 @@ export function RoomViewHeader({ callView }: { callView?: boolean }) {
+@@ -582,6 +538,7 @@ export function RoomViewHeader({ callView }: { callView?: boolean }) {
                <FocusTrap
                  focusTrapOptions={{
                    initialFocus: false,
@@ -824,7 +1031,70 @@ index 8089b5e..7075900 100644
                    returnFocusOnDeactivate: false,
                    onDeactivate: () => setPinMenuAnchor(undefined),
                    clickOutsideDeactivates: true,
-@@ -648,6 +599,7 @@ export function RoomViewHeader({ callView }: { callView?: boolean }) {
+@@ -597,27 +554,41 @@ export function RoomViewHeader({ callView }: { callView?: boolean }) {
+           {!room.isCallRoom() && livekitSupported && rtcSupported && hasCallPermission && (
+             <CallButton />
+           )}
+-          {screenSize === ScreenSize.Desktop && (
+-            <TooltipProvider
+-              position="Bottom"
+-              offset={4}
+-              tooltip={
+-                <Tooltip>
+-                  {callView ? (
+-                    <Text>Members</Text>
+-                  ) : (
+-                    <Text>{peopleDrawer ? 'Hide Members' : 'Show Members'}</Text>
+-                  )}
+-                </Tooltip>
+-              }
+-            >
+-              {(triggerRef) => (
+-                <IconButton fill="None" ref={triggerRef} onClick={handleMemberToggle}>
+-                  <Icon size="400" src={Icons.User} />
+-                </IconButton>
+-              )}
+-            </TooltipProvider>
+-          )}
++          <TooltipProvider
++            position="Bottom"
++            offset={4}
++            tooltip={
++              <Tooltip>
++                {callView ? (
++                  <Text>Members</Text>
++                ) : (
++                  <Text>
++                    {(screenSize === ScreenSize.Desktop
++                      ? peopleDrawer
++                      : mobileDrawer === 'members')
++                      ? 'Hide Members'
++                      : 'Show Members'}
++                  </Text>
++                )}
++              </Tooltip>
++            }
++          >
++            {(triggerRef) => (
++              <IconButton
++                fill="None"
++                ref={triggerRef}
++                onClick={() => {
++                  if (screenSize === ScreenSize.Desktop) {
++                    handleMemberToggle();
++                  } else {
++                    setMobileDrawer((cur) => (cur === 'members' ? 'none' : 'members'));
++                  }
++                }}
++              >
++                <Icon size="400" src={Icons.User} />
++              </IconButton>
++            )}
++          </TooltipProvider>
+ 
+           <TooltipProvider
+             position="Bottom"
+@@ -648,6 +619,7 @@ export function RoomViewHeader({ callView }: { callView?: boolean }) {
                <FocusTrap
                  focusTrapOptions={{
                    initialFocus: false,
@@ -1787,6 +2057,78 @@ index 5137950..cb933d0 100644
      const updatePresence: UserEventHandlerMap[UserEvent.Presence] = (event, u) => {
        if (u.userId === user?.userId) {
          setPresence(getUserPresence(user));
+diff --git a/src/app/pages/MobileFriendly.tsx b/src/app/pages/MobileFriendly.tsx
+index ca947ac..cb0502d 100644
+--- a/src/app/pages/MobileFriendly.tsx
++++ b/src/app/pages/MobileFriendly.tsx
+@@ -1,6 +1,8 @@
+-import { ReactNode } from 'react';
+-import { useMatch } from 'react-router-dom';
++import React, { ReactNode, useEffect } from 'react';
++import { useLocation, useMatch } from 'react-router-dom';
++import { useAtom } from 'jotai';
+ import { ScreenSize, useScreenSizeContext } from '../hooks/useScreenSize';
++import { mobileDrawerAtom } from '../state/mobileDrawer';
+ import { DIRECT_PATH, EXPLORE_PATH, HOME_PATH, INBOX_PATH, SPACE_PATH } from './paths';
+ 
+ type MobileFriendlyClientNavProps = {
+@@ -35,9 +37,55 @@ export function MobileFriendlyPageNav({ path, children }: MobileFriendlyPageNavP
+     caseSensitive: true,
+     end: true,
+   });
++  const location = useLocation();
++  const [mobileDrawer, setMobileDrawer] = useAtom(mobileDrawerAtom);
++
++  useEffect(() => {
++    if (screenSize === ScreenSize.Mobile) {
++      setMobileDrawer('none');
++    }
++  }, [location.pathname, screenSize, setMobileDrawer]);
+ 
+   if (screenSize === ScreenSize.Mobile && !exactPath) {
+-    return null;
++    const open = mobileDrawer === 'channels';
++    return (
++      <>
++        <div
++          aria-hidden={!open}
++          onClick={() => setMobileDrawer('none')}
++          style={{
++            position: 'fixed',
++            inset: 0,
++            zIndex: 890,
++            backgroundColor: 'rgba(0, 0, 0, 0.58)',
++            opacity: open ? 1 : 0,
++            pointerEvents: open ? 'auto' : 'none',
++            transition: 'opacity 200ms ease',
++          }}
++        />
++        <div
++          aria-hidden={!open}
++          style={{
++            position: 'fixed',
++            top: 0,
++            bottom: 0,
++            left: 0,
++            width: 'min(84vw, 310px)',
++            height: '100dvh',
++            zIndex: 900,
++            display: 'flex',
++            backgroundColor: '#121116',
++            boxShadow: open ? '10px 0 32px rgba(0, 0, 0, 0.65)' : 'none',
++            transform: open ? 'translate3d(0, 0, 0)' : 'translate3d(-105%, 0, 0)',
++            transition: 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
++            willChange: 'transform',
++            pointerEvents: open ? 'auto' : 'none',
++          }}
++        >
++          {children}
++        </div>
++      </>
++    );
+   }
+ 
+   return children;
 diff --git a/src/app/pages/auth/AuthFooter.tsx b/src/app/pages/auth/AuthFooter.tsx
 index b0b9431..9b2be6a 100644
 --- a/src/app/pages/auth/AuthFooter.tsx
@@ -2563,6 +2905,17 @@ index 2a7c619..cb3e9c8 100644
              <NavItem variant="Background" radii="400" aria-selected={searchSelected}>
                <NavLink to={getSpaceSearchPath(getCanonicalAliasOrRoomId(mx, space.roomId))}>
                  <NavItemContent>
+diff --git a/src/app/state/mobileDrawer.ts b/src/app/state/mobileDrawer.ts
+new file mode 100644
+index 0000000..fed1f0d
+--- /dev/null
++++ b/src/app/state/mobileDrawer.ts
+@@ -0,0 +1,5 @@
++import { atom } from 'jotai';
++
++export type MobileDrawer = 'none' | 'channels' | 'members';
++
++export const mobileDrawerAtom = atom<MobileDrawer>('none');
 diff --git a/src/client/initMatrix.ts b/src/client/initMatrix.ts
 index 498d4f7..7c401ee 100644
 --- a/src/client/initMatrix.ts

@@ -32,6 +32,18 @@ html = html.replace("</head>", """<link rel="icon" href="/cinny/raye-logo.png">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Raye Community">
     <meta name="mobile-web-app-capable" content="yes">
+    <style>
+      html, body, #root {
+        height: 100dvh;
+        overscroll-behavior-x: none;
+        -webkit-tap-highlight-color: transparent;
+      }
+      @media (max-width: 1124px) {
+        [class*="MembersDrawer_MembersDrawer__"] {
+          width: 100% !important;
+        }
+      }
+    </style>
     <script src="/cinny/matrix-entry.js"></script>
     </head>""")
 index.write_text(html)

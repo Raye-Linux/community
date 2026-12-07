@@ -83,7 +83,9 @@ async function acceptOfficialInvites() {
       const events = (invited[roomId] && invited[roomId].invite_state && invited[roomId].invite_state.events) || [];
       const official = events.some((ev) =>
         ev && typeof ev.sender === "string" &&
-        (ev.sender.startsWith("@raye-admin:") || ev.sender.startsWith("@raye-staff:"))
+        (ev.sender.startsWith("@raye-admin:") ||
+          ev.sender.startsWith("@raye-staff:") ||
+          ev.sender.startsWith("@provisioner:"))
       );
       if (!official) continue;
       try {

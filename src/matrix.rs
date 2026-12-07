@@ -50,6 +50,11 @@ const WELCOME_ROOMS: &[&str] = &[
     "windows-apps",
     "development",
     "public-beta",
+    "voice-general",
+    "voice-gaming",
+    "voice-development",
+    "voice-music",
+    "voice-afk",
 ];
 
 // Public sub-spaces (categories) matching the Discord server layout.
@@ -62,6 +67,7 @@ const WELCOME_SUBSPACES: &[&str] = &[
     "gaming-apps",
     "development-hub",
     "beta-program",
+    "voice-channels",
 ];
 
 #[derive(Serialize)]

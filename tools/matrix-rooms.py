@@ -17,7 +17,7 @@ SYNC_LOCK_KEY = 1380796755
 
 # Every public room auto-joined on a member's first Matrix sign-in (order matters).
 # Checked against WELCOME_ROOMS in src/matrix.rs by `cargo test`.
-ROOMS = ("rules", "welcome", "announcements", "release-notes", "videos", "roadmap", "general", "general-fr", "media", "show-your-desktop", "off-topic", "join-the-team", "help", "faq", "support", "bugs", "ideas", "game-optimization-requests", "gaming", "windows-apps", "development", "public-beta")
+ROOMS = ("rules", "welcome", "announcements", "release-notes", "videos", "roadmap", "general", "general-fr", "media", "show-your-desktop", "off-topic", "join-the-team", "help", "faq", "support", "bugs", "ideas", "game-optimization-requests", "gaming", "windows-apps", "development", "public-beta", "voice-general", "voice-gaming", "voice-development", "voice-music", "voice-afk")
 
 # Full category (sub-space) -> room layout mirroring the Raye Linux Discord server.
 # Each room entry: (alias, display_name, topic, visibility, events_default, access_group)
@@ -69,6 +69,13 @@ CATEGORIES = (
         ("beta-testers", "beta-testers", "Accepted beta testers: beta builds and feedback.", "private", 0, "beta"),
         ("beta-dev", "beta-dev", "Dev channel testers: the newest, roughest builds.", "private", 0, "beta-dev"),
     )),
+    ("voice-channels", "Voice Channels", "public", None, (
+        ("voice-general", "General", "Hang out and talk.", "public", 0, None),
+        ("voice-gaming", "Gaming", "Play together.", "public", 0, None),
+        ("voice-development", "Development", "Pair on Raye Linux code.", "public", 0, None),
+        ("voice-music", "Music", "Listen together.", "public", 0, None),
+        ("voice-afk", "AFK", "Away from keyboard.", "public", 0, None),
+    )),
     ("tickets-space", "Tickets", "private", "mod", ()),
     ("logs-space", "Logs", "private", "mod", (
         ("server-logs", "server-logs", "Members, roles, rooms and moderation audit logs.", "private", 60, "mod"),
@@ -81,8 +88,29 @@ CATEGORIES = (
         ("team-chat", "team-chat", "Staff & Contributors chat.", "private", 0, "team"),
         ("bug-review", "bug-review", "Bug reports from rayelinux.com waiting for review. Not public.", "private", 0, "dev-mod"),
         ("team-commands", "team-commands", "Staff only: bot commands (!warn, !mute, !ban, !tickets, !sync-roles).", "private", 0, "mod"),
+        ("voice-staff", "Staff Voice", "Staff voice channel.", "private", 0, "staff"),
     )),
 )
+
+# Matrix RoomType.Call: Cinny's room.isCallRoom() shows these as voice channels.
+VOICE_ROOM_TYPE = "org.matrix.msc3417.call"
+# Voice channels and their limits, mirrored in the com.rayelinux.channel_meta state
+# event that raye-community reads into channel_metadata.
+VOICE_ROOMS = {
+    "voice-general": {},
+    "voice-gaming": {},
+    "voice-development": {},
+    "voice-music": {"max_bitrate_kbps": 256, "allow_video": False},
+    "voice-afk": {"max_bitrate_kbps": 32, "allow_video": False, "allow_screen": False},
+    "voice-staff": {},
+}
+
+
+def voice_meta(alias):
+    meta = {"channel_type": "voice", "user_limit": 0, "max_bitrate_kbps": 96,
+            "max_video_quality": "1080p60", "allow_video": True, "allow_screen": True}
+    meta.update(VOICE_ROOMS[alias])
+    return meta
 
 # Role labels & colors shown in the Raye Community member list and messages.
 # Exactly ONE tag per role (no duplicate Raye Team or Bot entries).
@@ -329,7 +357,8 @@ class Matrix:
             path += "/" + urllib.parse.quote(key, safe="")
         return self.call("GET" if data is None else "PUT", path, data, missing=missing)
 
-    def ensure(self, alias, name, space=False, topic="", visibility="public", events_default=0):
+    def ensure(self, alias, name, space=False, topic="", visibility="public", events_default=0,
+               room_type=None):
         room = self.find(alias)
         if room:
             if visibility == "public":
@@ -364,6 +393,8 @@ class Matrix:
             data["topic"] = topic
         if space:
             data["creation_content"] = {"type": "m.space"}
+        elif room_type:
+            data["creation_content"] = {"type": room_type}
         return self.call("POST", "/createRoom", data)["room_id"]
 
     def invite(self, room, user_id):
@@ -428,9 +459,13 @@ def provision(matrix, *, bots=(), logo_path=None):
             "suggested": cat_vis == "public",
         })
         for room_idx, (alias, name, topic, vis, events_default, _access) in enumerate(rooms):
+            voice = alias in VOICE_ROOMS
             room = matrix.ensure(alias, name, topic=topic, visibility=vis,
-                                 events_default=events_default)
+                                 events_default=events_default,
+                                 room_type=VOICE_ROOM_TYPE if voice else None)
             all_rooms.append(room)
+            if voice and matrix.state(room, "com.rayelinux.channel_meta", missing=True) is None:
+                matrix.state(room, "com.rayelinux.channel_meta", data=voice_meta(alias))
             matrix.state(subspace, "m.space.child", room, {
                 "via": [matrix.domain],
                 "order": f"{room_idx:02d}",

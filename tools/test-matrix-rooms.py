@@ -287,9 +287,13 @@ def check_welcome(client, cookies, ticket_key, database, work, rooms, reserved, 
     require(again["user"] == user and bool(again["access_token"]),
             "The repeat sign-in did not store a session for the same Matrix user")
     joined = joined_rooms(client, again["access_token"])
-    require(off_topic not in joined, "The repeat sign-in rejoined off-topic after the member left")
+    # The client is locked to Raye Community: a sign-in restores official channels.
+    require(off_topic in joined, "The repeat sign-in did not restore the official channel left")
     require(reserved not in joined, "The repeat sign-in joined the reserved room")
-    require(not again["joins"], f"The repeat sign-in attempted room joins: {again['joins']}")
+    require(again["joins"] == expected_joins,
+            f"The repeat sign-in did not rejoin the welcome aliases in order: {again['joins']}")
+    third = sign_in_page(cookies)
+    require(not third["joins"], f"A complete member was joined again: {third['joins']}")
     return user, again["access_token"]
 
 
@@ -351,8 +355,16 @@ def check_provision(client, token, env):
         require(creation.get("room_version") == "11", f"Wrong room version for #{alias}: {creation}")
         expected_type = "m.space" if alias == "raye-linux" or any(
             category[0] == alias for category in CATEGORIES
-        ) else None
+        ) else ROOMS_LAYOUT["VOICE_ROOM_TYPE"] if alias in ROOMS_LAYOUT["VOICE_ROOMS"] else None
         require(creation.get("type") == expected_type, f"Wrong room type for #{alias}: {creation}")
+
+    for alias in ROOMS_LAYOUT["VOICE_ROOMS"]:
+        meta = matrix(client, f"/rooms/{segment(layout[alias])}/state/com.rayelinux.channel_meta",
+                      token=token)
+        require(meta == ROOMS_LAYOUT["voice_meta"](alias), f"Wrong voice limits for #{alias}: {meta}")
+    require({f"voice-{name}" for name in ("general", "gaming", "development")} <= set(layout)
+            and len({layout["general"], layout["voice-general"]}) == 2,
+            "Voice channel aliases collide with text channels")
 
     state = matrix(client, f"/rooms/{segment(space)}/state", token=token)
     children = {event["state_key"]: event["content"] for event in state
@@ -415,7 +427,7 @@ def send(client, token, room, label, allowed):
 def check_grant(client, token, room, user, expected):
     levels = matrix(client, f"/rooms/{segment(room)}/state/m.room.power_levels", token=token)
     users = levels["users"]
-    require(levels.get("events_default") == 75 and users.get(f"@{ADMIN}:{DOMAIN}") == 100,
+    require(levels.get("events_default") == 60 and users.get(f"@{ADMIN}:{DOMAIN}") == 100,
             f"Sync changed the announcement threshold or owner grant: {levels}")
     matches = user not in users if expected is None else users.get(user) == expected
     require(matches, f"Expected grant {expected!r} for {user}, got {users.get(user)!r}")
@@ -500,7 +512,7 @@ def exercise(client, cookies, ticket_key, database, work, token, env):
     set_role("staff")
     join(client, member_token, room)
     run_rooms("sync", env)
-    check_grant(client, token, room, user, 75)
+    check_grant(client, token, room, user, 90)
     send(client, member_token, room, "Staff can post in announcements", allowed=True)
 
     set_role("member")
@@ -510,7 +522,7 @@ def exercise(client, cookies, ticket_key, database, work, token, env):
 
     set_role("staff")
     check_overlap(database, env, work)
-    check_grant(client, token, room, user, 75)
+    check_grant(client, token, room, user, 90)
     send(client, member_token, room, "Promoted staff can post again", allowed=True)
     # A fresh sync must be able to acquire the lock after the first process exits.
     run_rooms("sync", env)
@@ -593,7 +605,7 @@ def main():
             for path in sorted(work.glob("*.log")):
                 print(path.name, path.read_text(errors="replace")[-6000:], file=sys.stderr)
             raise
-    print("Verified provisioning, the first-sign-in welcome, no rejoin after leaving, "
+    print("Verified provisioning with voice channels, the first-sign-in welcome, restored official channels, "
           "failed join recovery, public listings, room roles, and overlapping sync refusal")
 
 

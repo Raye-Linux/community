@@ -862,52 +862,74 @@ class StaffBot:
                 for rid in self.room_ids.values():
                     all_rooms.add(rid)
             all_rooms.discard(source_room_id)
+            # Map private room IDs -> minimum power level required to remain in them
+            private_min_pl: dict[str, int] = {}
+            group_min = {"staff": 70, "mod": 50, "dev-mod": 40, "beta-dev": 40, "team": 25, "beta": 10}
+            try:
+                from tools import matrix_rooms as _mr  # type: ignore
+                cats = getattr(_mr, "CATEGORIES", ())
+            except Exception:
+                cats = ()
+            if not cats:
+                # Fallback static mapping of private aliases
+                alias_groups = {
+                    "team-chat": "team", "team-commands": "staff", "moderation": "mod",
+                    "server-logs": "staff", "bot-actions": "staff", "ticket-logs": "staff",
+                    "bug-review": "dev-mod", "staff-space": "staff", "logs-space": "staff",
+                    "tickets-space": "staff", "beta-space": "beta", "beta-chat": "beta",
+                    "beta-bugs": "beta", "beta-dev": "beta-dev",
+                }
+                for alias, grp in alias_groups.items():
+                    rid = self.room_ids.get(alias) or await actor.resolve_alias(alias)
+                    if rid:
+                        private_min_pl[rid] = group_min[grp]
             for uid, new_pl in changed:
+                eff_pl = int(new_pl) if new_pl is not None else 0
                 synced = 0
                 invited = 0
+                kicked = 0
                 for rid in all_rooms:
                     try:
                         levels = await actor.get_state(rid, "m.room.power_levels")
                         if not isinstance(levels, dict):
                             continue
                         users = dict(levels.get("users") or {})
-                        if new_pl is None or new_pl == 0:
-                            if uid not in users:
-                                continue
-                            users.pop(uid, None)
+                        pl_changed = False
+                        if eff_pl == 0:
+                            if uid in users:
+                                users.pop(uid, None)
+                                pl_changed = True
                         else:
-                            if users.get(uid) != new_pl:
-                                users[uid] = new_pl
-                            else:
-                                # Still ensure Admin/Raye Team (PL >= 70) is invited to all rooms
-                                if new_pl >= 70:
-                                    try:
-                                        members = await actor.joined_members(rid)
-                                        if uid not in members:
-                                            await actor.invite(rid, uid)
-                                            invited += 1
-                                    except Exception:
-                                        pass
-                                continue
-                        levels["users"] = users
-                        await actor.put_state(rid, "m.room.power_levels", levels)
-                        synced += 1
-                        if new_pl is not None and new_pl >= 70:
+                            if users.get(uid) != eff_pl:
+                                users[uid] = eff_pl
+                                pl_changed = True
+                        if pl_changed:
+                            levels["users"] = users
+                            await actor.put_state(rid, "m.room.power_levels", levels)
+                            synced += 1
+                        min_req = private_min_pl.get(rid)
+                        if min_req is not None:
                             try:
                                 members = await actor.joined_members(rid)
-                                if uid not in members:
+                                if eff_pl >= min_req and uid not in members:
                                     await actor.invite(rid, uid)
                                     invited += 1
+                                elif eff_pl < min_req and uid in members:
+                                    await actor.kick(rid, uid, reason="Role updated")
+                                    kicked += 1
                             except Exception:
                                 pass
                     except Exception:
                         pass
-                if synced > 0 or invited > 0:
+                if synced > 0 or invited > 0 or kicked > 0:
+                    parts = [f"synced across {synced} channel(s)"]
+                    if invited:
+                        parts.append(f"+{invited} private invite(s)")
+                    if kicked:
+                        parts.append(f"-{kicked} private removal(s)")
                     await self._log_to(
                         "server-logs",
-                        f"🛡️ Role change for `{uid}` (PL `{new_pl or 0}`) by `{sender}` synced across {synced} channel(s)"
-                        + (f" (+{invited} private room invite(s))" if invited else "")
-                        + ".",
+                        f"🛡️ Role change for `{uid}` (PL `{eff_pl}`) by `{sender}`: " + ", ".join(parts) + ".",
                     )
         finally:
             self._propagating_roles = False

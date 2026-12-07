@@ -22,6 +22,42 @@ ApplicationWindow {
     readonly property var allowed: [home, account]
     property bool failed: false
     property var notifications: ({})
+    property var rayeAccount: null
+    property bool awaitingDesktopTicket: false
+
+    function deliverDesktopTicket(ticket) {
+        if (!win.awaitingDesktopTicket)
+            return;
+        win.awaitingDesktopTicket = false;
+        const js = "window.__rayeDesktopTicket && window.__rayeDesktopTicket(" + JSON.stringify(ticket || "") + ");";
+        view.runJavaScript(js);
+    }
+
+    function initRayeAccountBridge() {
+        try {
+            const bridge = Qt.createQmlObject(
+                'import QtQuick\n' +
+                'import org.raye.account\n' +
+                'QtObject {\n' +
+                '  readonly property bool signedIn: RayeAccount.signedIn\n' +
+                '  signal ticketReady(string ticket)\n' +
+                '  function request(state) { RayeAccount.requestCommunityTicket(state); }\n' +
+                '  property var conn: Connections {\n' +
+                '    target: RayeAccount\n' +
+                '    function onCommunityTicketReady(t) { ticketReady(t); }\n' +
+                '  }\n' +
+                '}',
+                win,
+                "rayeAccountBridge"
+            );
+            bridge.ticketReady.connect(function(ticket) {
+                win.deliverDesktopTicket(ticket);
+            });
+            win.rayeAccount = bridge;
+        } catch (e) {
+            win.rayeAccount = null;
+        }
+    }
 
     function reveal() {
         showNormal();
@@ -62,6 +98,9 @@ ApplicationWindow {
     // page, so the sign-in is saved and survives a restart.
     Component.onCompleted: {
         profile.offTheRecord = false;
+        if (profile.httpUserAgent.indexOf("RayeCommunityDesktop") === -1)
+            profile.httpUserAgent = profile.httpUserAgent + " RayeCommunityDesktop";
+        win.initRayeAccountBridge();
         const notifications = profile.queryPermission(win.home, WebEnginePermission.Notifications);
         if (notifications.state === WebEnginePermission.Ask)
             notifications.grant();
@@ -120,6 +159,19 @@ ApplicationWindow {
         onNavigationRequested: function (request) {
             if (!request.isMainFrame)
                 return;
+            var urlStr = String(request.url);
+            if (urlStr.indexOf("raye-community-auth://ticket?") === 0) {
+                request.action = WebEngineNavigationRequest.IgnoreRequest;
+                var m = /[?&]state=([A-Za-z0-9_-]{16,128})/.exec(urlStr);
+                if (m && win.rayeAccount && win.rayeAccount.signedIn) {
+                    win.awaitingDesktopTicket = true;
+                    win.rayeAccount.request(decodeURIComponent(m[1]));
+                } else {
+                    win.awaitingDesktopTicket = true;
+                    win.deliverDesktopTicket("");
+                }
+                return;
+            }
             var where = Nav.decide(request.url, win.allowed);
             if (where === "stay")
                 return;
@@ -139,9 +191,11 @@ ApplicationWindow {
                 permission.deny();
         }
         onLoadingChanged: function (info) {
-            if (info.status === WebEngineView.LoadFailedStatus && info.errorDomain !== WebEngineView.NoErrorDomain)
+            if (info.status === WebEngineLoadingInfo.LoadFailedStatus
+                    && info.errorDomain !== WebEngineLoadingInfo.NoErrorDomain
+                    && !(info.errorDomain === WebEngineLoadingInfo.HttpStatusCodeDomain && info.errorCode >= 400 && info.errorCode < 500))
                 win.failed = true;
-            else if (info.status === WebEngineView.LoadSucceededStatus)
+            else if (info.status === WebEngineLoadingInfo.LoadSucceededStatus)
                 win.failed = false;
         }
         onTitleChanged: win.title = title ? title : "Raye Community"

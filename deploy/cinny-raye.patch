@@ -1,6 +1,8 @@
+diff --git a/src/app/pages/client/ClientNonUIFeatures.tsx b/src/app/pages/client/ClientNonUIFeatures.tsx
+index ce952bf..f6b017c 100644
 --- a/src/app/pages/client/ClientNonUIFeatures.tsx
 +++ b/src/app/pages/client/ClientNonUIFeatures.tsx
-@@ -3,7 +3,7 @@
+@@ -3,7 +3,7 @@ import React, { ReactNode, useCallback, useEffect, useRef } from 'react';
  import { useNavigate } from 'react-router-dom';
  import { RoomEvent, RoomEventHandlerMap } from 'matrix-js-sdk';
  import { roomToUnreadAtom, unreadEqual, unreadInfoToUnread } from '../../state/room/roomToUnread';
@@ -9,7 +11,7 @@
  import LogoUnreadSVG from '../../../../public/res/svg/cinny-unread.svg';
  import LogoHighlightSVG from '../../../../public/res/svg/cinny-highlight.svg';
  import NotificationSound from '../../../../public/sound/notification.ogg';
-@@ -14,7 +14,7 @@
+@@ -14,7 +14,7 @@ import { settingsAtom } from '../../state/settings';
  import { allInvitesAtom } from '../../state/room-list/inviteList';
  import { usePreviousValue } from '../../hooks/usePreviousValue';
  import { useMatrixClient } from '../../hooks/useMatrixClient';
@@ -18,7 +20,7 @@
  import {
    getMemberDisplayName,
    getNotificationType,
-@@ -23,6 +23,7 @@
+@@ -23,6 +23,7 @@ import {
  } from '../../utils/room';
  import { NotificationType, UnreadInfo } from '../../../types/matrix/room';
  import { getMxIdLocalPart, mxcUrlToHttp } from '../../utils/matrix';
@@ -26,16 +28,16 @@
  import { useSelectedRoom } from '../../hooks/router/useSelectedRoom';
  import { useInboxNotificationsSelected } from '../../hooks/router/useInbox';
  import { useMediaAuthentication } from '../../hooks/useMediaAuthentication';
-@@ -137,7 +138,7 @@
+@@ -137,7 +138,7 @@ function MessageNotifications() {
    const [showNotifications] = useSetting(settingsAtom, 'showNotifications');
    const [notificationSound] = useSetting(settingsAtom, 'isNotificationSounds');
-
+ 
 -  const navigate = useNavigate();
 +  const { navigateRoom } = useRoomNavigate();
    const notificationSelected = useInboxNotificationsSelected();
    const selectedRoomId = useSelectedRoom();
-
-@@ -146,22 +147,26 @@
+ 
+@@ -146,22 +147,26 @@ function MessageNotifications() {
        roomName,
        roomAvatar,
        username,
@@ -57,23 +59,23 @@
 +        body: `${username}: ${excerpt}`,
          silent: true,
        });
-
+ 
        noti.onclick = () => {
 -        if (!window.closed) navigate(getInboxNotificationsPath());
 +        if (!window.closed) navigateRoom(roomId, eventId);
          noti.close();
          notifRef.current = undefined;
        };
-@@ -169,7 +174,7 @@
+@@ -169,7 +174,7 @@ function MessageNotifications() {
        notifRef.current?.close();
        notifRef.current = noti;
      },
 -    [navigate]
 +    [navigateRoom]
    );
-
+ 
    const playSound = useCallback(() => {
-@@ -223,6 +228,10 @@
+@@ -223,6 +228,10 @@ function MessageNotifications() {
            username: getMemberDisplayName(room, sender) ?? getMxIdLocalPart(sender) ?? sender,
            roomId: room.roomId,
            eventId,
@@ -83,7 +85,29 @@
 +          })(),
          });
        }
-
+ 
+diff --git a/src/app/pages/client/SidebarNav.tsx b/src/app/pages/client/SidebarNav.tsx
+index a2e1b68..3bf67ad 100644
+--- a/src/app/pages/client/SidebarNav.tsx
++++ b/src/app/pages/client/SidebarNav.tsx
+@@ -14,6 +14,7 @@ import {
+   InboxTab,
+   ExploreTab,
+   SettingsTab,
++  StatusTab,
+   UnverifiedTab,
+   SearchTab,
+ } from './sidebar';
+@@ -46,6 +47,7 @@ export function SidebarNav() {
+               <SearchTab />
+               <UnverifiedTab />
+               <InboxTab />
++              <StatusTab />
+               <SettingsTab />
+             </SidebarStack>
+           </>
+diff --git a/src/app/pages/client/WelcomePage.tsx b/src/app/pages/client/WelcomePage.tsx
+index 6a25392..3b489bd 100644
 --- a/src/app/pages/client/WelcomePage.tsx
 +++ b/src/app/pages/client/WelcomePage.tsx
 @@ -1,7 +1,7 @@
@@ -92,10 +116,10 @@
  import { Page, PageHero, PageHeroSection } from '../../components/page';
 -import CinnySVG from '../../../../public/res/svg/cinny.svg';
 +import RayeLogo from '../../../../public/raye-logo.png';
-
+ 
  export function WelcomePage() {
    return (
-@@ -14,11 +14,11 @@
+@@ -14,11 +14,11 @@ export function WelcomePage() {
        >
          <PageHeroSection>
            <PageHero
@@ -110,3 +134,223 @@
                  <a
                    href="https://github.com/cinnyapp/cinny/releases"
                    target="_blank"
+diff --git a/src/app/pages/client/sidebar/StatusTab.tsx b/src/app/pages/client/sidebar/StatusTab.tsx
+new file mode 100644
+index 0000000..62643a1
+--- /dev/null
++++ b/src/app/pages/client/sidebar/StatusTab.tsx
+@@ -0,0 +1,187 @@
++import React, { MouseEventHandler, useEffect, useState } from 'react';
++import {
++  Badge,
++  Box,
++  Button,
++  config,
++  Input,
++  Menu,
++  PopOut,
++  RectCords,
++  Text,
++} from 'folds';
++import FocusTrap from 'focus-trap-react';
++import { SidebarAvatar, SidebarItem, SidebarItemTooltip } from '../../../components/sidebar';
++import { Presence, usePresenceLabel, useUserPresence } from '../../../hooks/useUserPresence';
++import { useMatrixClient } from '../../../hooks/useMatrixClient';
++import { stopPropagation } from '../../../utils/keyboard';
++import { ContainerColor } from '../../../styles/ContainerColor.css';
++
++const OPTIONS: Array<{ value: Presence; label: string; color: 'Success' | 'Warning' | 'Secondary' }> = [
++  { value: Presence.Online, label: 'Online', color: 'Success' },
++  { value: Presence.Unavailable, label: 'Idle / Busy', color: 'Warning' },
++  { value: Presence.Offline, label: 'Invisible', color: 'Secondary' },
++];
++
++export function StatusTab() {
++  const mx = useMatrixClient();
++  const userId = mx.getSafeUserId();
++  const current = useUserPresence(userId);
++  const labels = usePresenceLabel();
++
++  const [menuCords, setMenuCords] = useState<RectCords>();
++  const [selected, setSelected] = useState<Presence>(current?.presence ?? Presence.Online);
++  const [statusMsg, setStatusMsg] = useState<string>(current?.status ?? '');
++  const [saving, setSaving] = useState(false);
++
++  useEffect(() => {
++    if (!menuCords && current) {
++      setSelected(current.presence);
++      setStatusMsg(current.status ?? '');
++    }
++  }, [current, menuCords]);
++
++  const activePresence = current?.presence ?? selected;
++  const activeColor =
++    activePresence === Presence.Online
++      ? 'Success'
++      : activePresence === Presence.Unavailable
++        ? 'Warning'
++        : 'Secondary';
++
++  const tooltipText = current?.status
++    ? `${labels[activePresence]} • ${current.status}`
++    : `Status: ${labels[activePresence]}`;
++
++  const handleToggle: MouseEventHandler<HTMLButtonElement> = (evt) => {
++    setMenuCords(menuCords ? undefined : evt.currentTarget.getBoundingClientRect());
++  };
++
++  const applyPresence = async (nextPresence: Presence, nextMsg: string) => {
++    setSaving(true);
++    try {
++      const trimmed = nextMsg.trim().slice(0, 120);
++      await mx.setPresence({
++        presence: nextPresence,
++        ...(trimmed ? { status_msg: trimmed } : { status_msg: '' }),
++      });
++      setSelected(nextPresence);
++      setStatusMsg(trimmed);
++      setMenuCords(undefined);
++    } catch {
++      // keep popover open on transient error
++    } finally {
++      setSaving(false);
++    }
++  };
++
++  return (
++    <SidebarItem active={Boolean(menuCords)}>
++      <SidebarItemTooltip tooltip={tooltipText}>
++        {(triggerRef) => (
++          <PopOut
++            anchor={menuCords}
++            position="Right"
++            align="End"
++            content={
++              <FocusTrap
++                focusTrapOptions={{
++                  returnFocusOnDeactivate: false,
++                  initialFocus: false,
++                  onDeactivate: () => setMenuCords(undefined),
++                  clickOutsideDeactivates: true,
++                  escapeDeactivates: stopPropagation,
++                }}
++              >
++                <Menu>
++                  <Box
++                    direction="Column"
++                    gap="200"
++                    style={{ padding: config.space.S300, width: '250px' }}
++                  >
++                    <Text size="H6">Set Status</Text>
++                    <Box direction="Column" gap="100">
++                      {OPTIONS.map((opt) => (
++                        <Button
++                          key={opt.value}
++                          size="300"
++                          variant={selected === opt.value ? 'Primary' : 'SurfaceVariant'}
++                          fill={selected === opt.value ? 'Soft' : 'None'}
++                          disabled={saving}
++                          onClick={() => setSelected(opt.value)}
++                          before={
++                            <Badge
++                              size="300"
++                              variant={opt.color}
++                              fill={opt.value === Presence.Offline ? 'Soft' : 'Solid'}
++                              radii="Pill"
++                            />
++                          }
++                        >
++                          <Text size="B300" truncate>
++                            {opt.label}
++                          </Text>
++                        </Button>
++                      ))}
++                    </Box>
++                    <Input
++                      size="300"
++                      variant="SurfaceVariant"
++                      placeholder="Custom status…"
++                      maxLength={120}
++                      value={statusMsg}
++                      onChange={(e) => setStatusMsg(e.target.value)}
++                      onKeyDown={(e) => {
++                        if (e.key === 'Enter') {
++                          e.preventDefault();
++                          applyPresence(selected, statusMsg);
++                        }
++                      }}
++                    />
++                    <Box gap="200" justifyContent="End">
++                      {statusMsg && (
++                        <Button
++                          size="300"
++                          variant="SurfaceVariant"
++                          fill="Soft"
++                          disabled={saving}
++                          onClick={() => applyPresence(selected, '')}
++                        >
++                          <Text size="B300">Clear</Text>
++                        </Button>
++                      )}
++                      <Button
++                        size="300"
++                        variant="Primary"
++                        disabled={saving}
++                        onClick={() => applyPresence(selected, statusMsg)}
++                      >
++                        <Text size="B300">Save</Text>
++                      </Button>
++                    </Box>
++                  </Box>
++                </Menu>
++              </FocusTrap>
++            }
++          >
++            <SidebarAvatar
++              className={menuCords ? ContainerColor({ variant: 'Surface' }) : undefined}
++              as="button"
++              ref={triggerRef}
++              outlined
++              onClick={handleToggle}
++              aria-label="Set Status"
++            >
++              <Badge
++                size="400"
++                variant={activeColor}
++                fill={activePresence === Presence.Offline ? 'Soft' : 'Solid'}
++                radii="Pill"
++              />
++            </SidebarAvatar>
++          </PopOut>
++        )}
++      </SidebarItemTooltip>
++    </SidebarItem>
++  );
++}
+diff --git a/src/app/pages/client/sidebar/index.ts b/src/app/pages/client/sidebar/index.ts
+index d44cfaa..c1b8147 100644
+--- a/src/app/pages/client/sidebar/index.ts
++++ b/src/app/pages/client/sidebar/index.ts
+@@ -6,3 +6,4 @@ export * from './ExploreTab';
+ export * from './SettingsTab';
+ export * from './UnverifiedTab';
+ export * from './SearchTab';
++export * from './StatusTab';
+diff --git a/src/client/initMatrix.ts b/src/client/initMatrix.ts
+index 498d4f7..7c401ee 100644
+--- a/src/client/initMatrix.ts
++++ b/src/client/initMatrix.ts
+@@ -63,7 +63,12 @@ export const logoutClient = async (mx: MatrixClient) => {
+   }
+   await mx.clearStores();
+   window.localStorage.clear();
+-  window.location.reload();
++  try {
++    window.sessionStorage.setItem('raye_community_signed_out', '1');
++  } catch {
++    // ignore storage errors
++  }
++  window.location.replace('/matrix-sign-in?signedout=1');
+ };
+ 
+ export const clearLoginData = async () => {

@@ -105,6 +105,9 @@ class StaffBot:
         admin_token: str | None = None,
     ):
         self.client = client
+        self.admin_client: MatrixClient | None = (
+            MatrixClient(client.homeserver, client.domain, admin_token) if admin_token else None
+        )
         self.store = store
         self.assistant_mxid = assistant_mxid
         self.rooms_script = rooms_script
@@ -851,15 +854,20 @@ class StaffBot:
             return
         self._propagating_roles = True
         try:
-            all_rooms = set(await self._discover_public_rooms())
-            for rid in self.room_ids.values():
-                all_rooms.add(rid)
+            actor = self.admin_client or self.client
+            try:
+                all_rooms = set(await actor.joined_rooms())
+            except Exception:
+                all_rooms = set(await self._discover_public_rooms())
+                for rid in self.room_ids.values():
+                    all_rooms.add(rid)
             all_rooms.discard(source_room_id)
             for uid, new_pl in changed:
                 synced = 0
+                invited = 0
                 for rid in all_rooms:
                     try:
-                        levels = await self.client.get_state(rid, "m.room.power_levels")
+                        levels = await actor.get_state(rid, "m.room.power_levels")
                         if not isinstance(levels, dict):
                             continue
                         users = dict(levels.get("users") or {})
@@ -868,18 +876,38 @@ class StaffBot:
                                 continue
                             users.pop(uid, None)
                         else:
-                            if users.get(uid) == new_pl:
+                            if users.get(uid) != new_pl:
+                                users[uid] = new_pl
+                            else:
+                                # Still ensure Admin/Raye Team (PL >= 70) is invited to all rooms
+                                if new_pl >= 70:
+                                    try:
+                                        members = await actor.joined_members(rid)
+                                        if uid not in members:
+                                            await actor.invite(rid, uid)
+                                            invited += 1
+                                    except Exception:
+                                        pass
                                 continue
-                            users[uid] = new_pl
                         levels["users"] = users
-                        await self.client.put_state(rid, "m.room.power_levels", levels)
+                        await actor.put_state(rid, "m.room.power_levels", levels)
                         synced += 1
+                        if new_pl is not None and new_pl >= 70:
+                            try:
+                                members = await actor.joined_members(rid)
+                                if uid not in members:
+                                    await actor.invite(rid, uid)
+                                    invited += 1
+                            except Exception:
+                                pass
                     except Exception:
                         pass
-                if synced > 0:
+                if synced > 0 or invited > 0:
                     await self._log_to(
                         "server-logs",
-                        f"🛡️ Role change for `{uid}` (PL `{new_pl or 0}`) by `{sender}` synced across {synced} channel(s).",
+                        f"🛡️ Role change for `{uid}` (PL `{new_pl or 0}`) by `{sender}` synced across {synced} channel(s)"
+                        + (f" (+{invited} private room invite(s))" if invited else "")
+                        + ".",
                     )
         finally:
             self._propagating_roles = False

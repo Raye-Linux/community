@@ -129,7 +129,9 @@ def main():
         for alias in ("raye-linux", "voice-general", "voice-gaming", "general"):
             _, r = call(client, "GET", f"http://127.0.0.1:{MATRIX_PORT}/_matrix/client/v3/directory/room/" + urllib.parse.quote(f"#{alias}:{DOMAIN}", safe=""))
             rooms[alias] = r["room_id"]
-        ctx = {"origin": ORIGIN, "community": f"http://127.0.0.1:{COMMUNITY_PORT}", "domain": DOMAIN, "users": users, "rooms": rooms, "out": str(out)}
+        # matrix_admin_token: the bench's disposable provisioner (server admin), for storage tests.
+        ctx = {"origin": ORIGIN, "community": f"http://127.0.0.1:{COMMUNITY_PORT}", "domain": DOMAIN, "users": users, "rooms": rooms,
+               "out": str(out), "matrix": f"http://127.0.0.1:{MATRIX_PORT}", "matrix_admin_token": token}
         (out / "context.json").write_text(json.dumps(ctx, indent=1))
         rc = subprocess.run(["node", Path(__file__).parent / "run.mjs", str(out / "context.json"), *run_args],
                             cwd=os.path.expanduser("~/.cache/raye-dev/e2e")).returncode

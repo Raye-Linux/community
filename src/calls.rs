@@ -1198,6 +1198,22 @@ fn pct(input: &str) -> String {
     out
 }
 
+/// End-to-end encryption for private conversations (Megolm). The provisioning
+/// account that creates the room has no crypto devices, so clients never share
+/// room keys with it: it can manage membership but cannot read messages.
+static ENCRYPTION_STATE: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
+    json!({"type": "m.room.encryption", "state_key": "", "content": {"algorithm": "m.megolm.v1.aes-sha2"}})
+});
+
+/// DMs created before encryption was on: turn it on for every new message.
+/// Earlier plaintext history stays as it was (Matrix cannot encrypt it after the fact).
+async fn ensure_encrypted(hs: &str, token: &str, room_id: &str) {
+    let path = format!("/_matrix/client/v3/rooms/{}/state/m.room.encryption/", pct(room_id));
+    if mx_admin_req(hs, token, "GET", &path, None).await.is_err() {
+        let _ = mx_admin_req(hs, token, "PUT", &path, Some(ENCRYPTION_STATE["content"].clone())).await;
+    }
+}
+
 async fn mx_admin_req(hs: &str, token: &str, method: &str, path: &str, body: Option<Value>) -> std::result::Result<Value, String> {
     let url = format!("{}{}", hs.trim_end_matches('/'), path);
     let method = method.to_owned();
@@ -1338,6 +1354,7 @@ pub async fn dm_open(State(app): State<Shared>, Member(v): Member, Json(req): Js
         for u in [&my_mxid, &target] {
             let _ = mx_admin_req(hs, &token, "POST", &format!("/_matrix/client/v3/rooms/{}/invite", pct(&existing)), Some(json!({"user_id": u}))).await;
         }
+        ensure_encrypted(hs, &token, &existing).await;
         return Ok(Json(json!({ "room_id": existing, "created": false })));
     }
     let target_name: String = sqlx::query_scalar("SELECT name FROM members WHERE account_id = $1")
@@ -1352,6 +1369,7 @@ pub async fn dm_open(State(app): State<Shared>, Member(v): Member, Json(req): Js
         Some(json!({
             "name": format!("{} & {}", v.name, target_name),
             "preset": "trusted_private_chat",
+            "initial_state": [ENCRYPTION_STATE.clone()],
             "is_direct": true,
             "invite": [my_mxid, target],
             "power_level_content_override": { "events_default": 0, "invite": 100, "kick": 100, "ban": 100, "state_default": 100 }
@@ -1403,6 +1421,7 @@ async fn create_group(app: &Shared, token: &str, creator: Uuid, name: &str, peop
         Some(json!({
             "name": name,
             "preset": "trusted_private_chat",
+            "initial_state": [ENCRYPTION_STATE.clone()],
             "is_direct": false,
             "invite": invites,
             "power_level_content_override": { "events_default": 0, "invite": 100, "kick": 100, "ban": 100, "state_default": 100 }

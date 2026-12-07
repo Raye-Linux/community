@@ -25,6 +25,8 @@ function isRememberableChannel(h) {
   if (!h || isBlockedRoute(h)) return false;
   // Space channel route: #/<space>/<room> (at least two path segments)
   const parts = h.replace(/^#\/?/, "").split("/").filter(Boolean);
+  // Direct messages and the Friends page are restored on reload too.
+  if (parts[0] === "direct") return parts.length === 1 || parts[1] !== "create";
   return parts.length >= 2 && (parts[0].includes("raye-linux") || parts[0].startsWith("!"));
 }
 

@@ -15,6 +15,7 @@ async fn matrix_is_not_routed_without_a_signing_key() {
         account_url: common::ACCOUNT.into(),
         ticket_key: common::key().verifying_key(),
         trust_proxy: false,
+        platform_owner_id: None,
         staff: vec![],
         matrix_key: None,
         matrix_homeserver: "http://127.0.0.1:8008".into(),

@@ -972,10 +972,6 @@ pub struct ChannelPerms {
     pub can_screen: bool,
 }
 
-fn is_owner(localpart: Option<&str>) -> bool {
-    localpart.is_some_and(|lp| lp.eq_ignore_ascii_case("raye-techoraye") || lp.eq_ignore_ascii_case("techoraye"))
-}
-
 pub fn compute_perms(sub: &Subject, roles: &[ServerRole]) -> ServerPerms {
     let mut role_ids = if sub.explicit_roles.is_empty() {
         infer_legacy_role_ids(&sub.role, &sub.badges)
@@ -1001,8 +997,7 @@ pub fn compute_perms(sub: &Subject, roles: &[ServerRole]) -> ServerPerms {
         || sub.role == "admin"
         || sub.badges.iter().any(|b| b == "admin" || b == "raye-team")
         || high_role
-        || flags.contains("administrator")
-        || is_owner(sub.localpart.as_deref());
+        || flags.contains("administrator");
     let muted = sub.muted || role_ids.iter().any(|r| r == "muted");
     let has = |k: &str| is_admin || flags.contains(k);
     ServerPerms {
@@ -1288,12 +1283,15 @@ async fn reconcile_private(app: &Shared, token: &str, meta: &ChannelMeta) {
         .ok()
         .and_then(|j| j.get("joined").and_then(Value::as_object).map(|m| m.keys().cloned().collect()))
         .unwrap_or_default();
+    let owner_localpart: Option<String> = if let Some(id) = app.config.platform_owner_id {
+        sqlx::query_scalar("SELECT localpart FROM matrix_users WHERE account_id = $1").bind(id).fetch_optional(&app.db).await.unwrap_or(None)
+    } else { None };
     let known: Vec<(String,)> = sqlx::query_as("SELECT localpart FROM matrix_users").fetch_all(&app.db).await.unwrap_or_default();
     for (lp,) in known {
         let uid = format!("@{lp}:{domain}");
         if allowed.contains(&uid) && !joined.contains(&uid) {
             let _ = mx_req(hs, token, "POST", &format!("/_matrix/client/v3/rooms/{q}/invite"), Some(json!({"user_id": uid}))).await;
-        } else if !allowed.contains(&uid) && joined.contains(&uid) && !is_owner(Some(&lp)) {
+        } else if !allowed.contains(&uid) && joined.contains(&uid) && owner_localpart.as_deref() != Some(lp.as_str()) {
             let _ = mx_req(hs, token, "POST", &format!("/_matrix/client/v3/rooms/{q}/kick"), Some(json!({"user_id": uid, "reason": "Channel permissions updated"}))).await;
         }
     }

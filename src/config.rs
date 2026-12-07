@@ -36,6 +36,8 @@ pub struct Config {
     /// Behind nginx, the client address is X-Real-IP. Off by default:
     /// trusting the header without a proxy lets anyone pick an address.
     pub trust_proxy: bool,
+    /// Immutable platform owner account identifier. No username/localpart is used for ownership.
+    pub platform_owner_id: Option<Uuid>,
     /// Accounts made staff at sign-in, only when the ticket carries no role
     /// (an account server older than roles). The account's role wins.
     pub staff: Vec<Uuid>,
@@ -78,6 +80,9 @@ impl Config {
                 Err(format!("{k}: {u} is not https (or loopback)"))
             }
         };
+        let platform_owner_id = var("RAYE_PLATFORM_OWNER_ID")
+            .map(|s| s.parse::<Uuid>().map_err(|e| format!("RAYE_PLATFORM_OWNER_ID: {e}")))
+            .transpose()?;
         let staff = match var("RAYE_COMMUNITY_STAFF") {
             None => vec![],
             Some(s) => s
@@ -117,6 +122,7 @@ impl Config {
             ticket_key: parse_public_key(&need("RAYE_COMMUNITY_TICKET_PUBKEY")?)
                 .map_err(|e| format!("RAYE_COMMUNITY_TICKET_PUBKEY: {e}"))?,
             trust_proxy: matches!(var("RAYE_COMMUNITY_TRUST_PROXY").as_deref(), Some("1" | "true" | "yes")),
+            platform_owner_id,
             staff,
             matrix_key,
             matrix_homeserver: var("RAYE_COMMUNITY_MATRIX_HOMESERVER")

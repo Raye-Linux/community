@@ -12,6 +12,7 @@ pub mod hub;
 pub mod media;
 mod matrix;
 pub mod moderation;
+pub mod platform;
 pub mod ratelimit;
 pub mod server_admin;
 pub mod text;
@@ -124,6 +125,14 @@ pub fn router(state: Shared) -> Router {
             .route("/api/call/history/ack", post(calls::history_ack));
     }
     routes
+        .route("/api/platform/state", get(platform::platform_state))
+        .route("/api/platform/staff/{account_id}", put(platform::set_staff).delete(platform::revoke_staff))
+        .route("/api/platform/sanctions/{account_id}", post(platform::sanction))
+        .route("/api/platform/sanctions/id/{id}", delete(platform::revoke_sanction))
+        .route("/api/platform/cases", get(platform::list_cases).post(platform::create_case))
+        .route("/api/platform/reports", get(platform::reports))
+        .route("/api/platform/reports/{id}", post(platform::handle_report))
+        .route("/api/platform/appeals", get(platform::appeals).post(platform::create_appeal))
         .route("/api/auth/state", post(auth::issue_state))
         .route("/api/auth/ticket", post(auth::exchange))
         .route("/api/auth/signout", post(auth::signout))

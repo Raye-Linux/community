@@ -98,3 +98,11 @@ backup are the main gaps. Storage lifecycle server side: `src/media.rs` (see `do
 
 ## Handoff
 See `~/raye/community-client/docs/HANDOFF.md` (2026-12-07): encryption recovery and the storage purge are verified; next are the administration UI (Sonnet) and streaming uploads (Opus).
+
+## Platform Safety Phase A
+- Backend commit adds `migrations/0010_platform_safety.sql` and `src/platform.rs`.
+- Platform roles are separate from community roles; owner is `RAYE_PLATFORM_OWNER_ID`, not a username.
+- Global suspensions/bans revoke sessions and are checked by `Viewer`/`Member` on all API paths.
+- Cases, appeals, separate platform report routes and append-only `mod_log` trigger are present.
+- Tests: `cargo test --locked --test platform` (3/3), full suite 62 tests green.
+- Safety Center UI and scoped community-sanction migration remain for the next checkpoint; see `docs/platform-safety.md`.

@@ -16,6 +16,7 @@ pub enum Error {
     TooFast,
     Muted { until: String },
     Banned { until: Option<String>, reason: String },
+    PlatformSuspended { until: Option<String>, reason: String },
     Internal(String),
 }
 
@@ -40,6 +41,9 @@ impl IntoResponse for Error {
             Error::Muted { until } => (StatusCode::FORBIDDEN, json!({"error": "muted", "until": until})),
             Error::Banned { until, reason } => {
                 (StatusCode::FORBIDDEN, json!({"error": "banned", "until": until, "reason": reason}))
+            }
+            Error::PlatformSuspended { until, reason } => {
+                (StatusCode::FORBIDDEN, json!({"error": "platform_suspended", "until": until, "reason": reason}))
             }
             Error::Internal(e) => {
                 tracing::error!(error = %e, "internal error");

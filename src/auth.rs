@@ -128,6 +128,9 @@ pub struct Viewer {
     pub mute_reason: Option<String>,
     pub banned_until: Option<OffsetDateTime>,
     pub ban_reason: Option<String>,
+    pub platform_sanction_kind: Option<String>,
+    pub platform_sanction_until: Option<OffsetDateTime>,
+    pub platform_sanction_reason: Option<String>,
     token_hash: Vec<u8>,
 }
 
@@ -140,6 +143,13 @@ impl Viewer {
     pub fn muted(&self) -> Option<Error> {
         let until = self.muted_until?;
         (until > OffsetDateTime::now_utc()).then(|| Error::Muted { until: rfc3339(until) })
+    }
+    pub fn platform_restricted(&self) -> Option<Error> {
+        match self.platform_sanction_kind.as_deref() {
+            Some("permanent_ban") => Some(Error::Banned { until: None, reason: self.platform_sanction_reason.clone().unwrap_or_default() }),
+            Some("suspension") => Some(Error::PlatformSuspended { until: self.platform_sanction_until.map(rfc3339), reason: self.platform_sanction_reason.clone().unwrap_or_default() }),
+            _ => None,
+        }
     }
 }
 
@@ -161,21 +171,31 @@ impl FromRequestParts<Shared> for Viewer {
             Option<String>,
             Option<OffsetDateTime>,
             Option<String>,
+            Option<String>,
+            Option<OffsetDateTime>,
+            Option<String>,
             Vec<String>,
             Option<String>,
             Option<String>,
         );
         let row: Option<Row> = sqlx::query_as(
-            "SELECT m.account_id, m.name, m.role, s.csrf, m.muted_until, m.mute_reason, m.banned_until, m.ban_reason, m.badges,
-                    m.avatar_etag,
+            "SELECT m.account_id, m.name, m.role, s.csrf, m.muted_until, m.mute_reason, m.banned_until, m.ban_reason,
+                    ps.kind, ps.expires_at, ps.reason, m.badges, m.avatar_etag,
                     CASE WHEN s.avatar_token_expires_at > now() THEN s.avatar_token ELSE NULL END
              FROM sessions s JOIN members m ON m.account_id = s.account_id
+             LEFT JOIN LATERAL (
+               SELECT kind, expires_at, reason FROM platform_sanctions
+               WHERE account_id = m.account_id AND revoked_at IS NULL AND starts_at <= now()
+                 AND (expires_at IS NULL OR expires_at > now())
+               ORDER BY CASE kind WHEN 'permanent_ban' THEN 0 WHEN 'suspension' THEN 1 ELSE 2 END, created_at DESC
+               LIMIT 1
+             ) ps ON true
              WHERE s.token_hash = $1 AND s.expires_at > now()",
         )
         .bind(&h)
         .fetch_optional(&app.db)
         .await?;
-        let Some((account_id, name, role, csrf, muted_until, mute_reason, banned_until, ban_reason, badges, avatar_etag, avatar_token)) = row else {
+        let Some((account_id, name, role, csrf, muted_until, mute_reason, banned_until, ban_reason, platform_sanction_kind, platform_sanction_until, platform_sanction_reason, badges, avatar_etag, avatar_token)) = row else {
             return Err(Error::SignedOut);
         };
         // Every write proves it comes from our own pages: a cookie alone is
@@ -198,6 +218,9 @@ impl FromRequestParts<Shared> for Viewer {
             mute_reason,
             banned_until,
             ban_reason,
+            platform_sanction_kind,
+            platform_sanction_until,
+            platform_sanction_reason,
             token_hash: h,
         })
     }
@@ -211,7 +234,7 @@ impl FromRequestParts<Shared> for Member {
     type Rejection = Error;
     async fn from_request_parts(parts: &mut Parts, app: &Shared) -> Result<Self> {
         let v = Viewer::from_request_parts(parts, app).await?;
-        if let Some(e) = v.banned() {
+        if let Some(e) = v.banned().or_else(|| v.platform_restricted()) {
             return Err(e);
         }
         Ok(Member(v))

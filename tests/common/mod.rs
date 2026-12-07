@@ -89,6 +89,7 @@ async fn build(staff: Vec<Uuid>, matrix_key: Option<SigningKey>, joined: Option<
         account_url: ACCOUNT.into(),
         ticket_key: key().verifying_key(),
         trust_proxy: false,
+        platform_owner_id: None,
         matrix_key,
         matrix_homeserver: "http://127.0.0.1:8008".into(),
         matrix_domain: "rayelinux.com".into(),

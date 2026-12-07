@@ -10,6 +10,7 @@ pub mod hub;
 mod matrix;
 pub mod moderation;
 pub mod ratelimit;
+pub mod server_admin;
 pub mod text;
 pub mod ticket;
 pub mod web;
@@ -21,7 +22,7 @@ use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{header, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::Router;
 use sqlx::PgPool;
 use tower_http::set_header::SetResponseHeaderLayer;
@@ -72,7 +73,14 @@ pub fn router(state: Shared) -> Router {
     if state.config.matrix_key.is_some() {
         routes = routes
             .route("/api/matrix/token", post(matrix::token))
-            .route("/api/matrix/sync-profile", post(matrix::sync_profile));
+            .route("/api/matrix/sync-profile", post(matrix::sync_profile))
+            .route("/api/server/state", get(server_admin::get_state))
+            .route("/api/server/roles", post(server_admin::create_role))
+            .route("/api/server/roles/{id}", put(server_admin::update_role).delete(server_admin::delete_role))
+            .route("/api/server/members/{account_id}/roles", put(server_admin::set_member_roles))
+            .route("/api/server/categories", post(server_admin::create_category))
+            .route("/api/server/channels", post(server_admin::create_channel))
+            .route("/api/server/channels/{room_id}", put(server_admin::update_channel).delete(server_admin::delete_channel));
     }
     routes
         .route("/api/auth/state", post(auth::issue_state))

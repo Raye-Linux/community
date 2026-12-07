@@ -520,6 +520,7 @@ def sync(matrix, lock_session, only_localpart=None):
     # Use a read-only database role via libpq settings or an explicit URL.
     rows = subprocess.check_output([*psql_args(), "-c", """
         SELECT coalesce(json_agg(json_build_object(
+            'account_id', u.account_id,
             'localpart', u.localpart,
             'role', coalesce(m.role, 'member'),
             'badges', coalesce(m.badges, ARRAY[]::text[]),
@@ -531,15 +532,67 @@ def sync(matrix, lock_session, only_localpart=None):
     records = json.loads(rows)
     if only_localpart:
         records = [r for r in records if r["localpart"] == only_localpart]
+
+    # Load Discord-style server_roles, member_roles, and channel_overrides if migration 0005 is applied.
+    dynamic_tags = dict(POWER_LEVEL_TAGS)
+    role_pl_by_id = {}
+    member_roles_map = {}
+    channel_view_overrides = {}
+    try:
+        sr_raw = subprocess.check_output([*psql_args(), "-c", """
+            SELECT coalesce(json_agg(json_build_object(
+                'id', id, 'name', name, 'color', color, 'power_level', power_level
+            ) ORDER BY power_level DESC), '[]'::json) FROM server_roles
+        """], text=True, stderr=subprocess.DEVNULL)
+        sr_list = json.loads(sr_raw)
+        if sr_list:
+            dynamic_tags = {"100": {"name": "Raye Team", "color": "#7b3cff"}}
+            for sr in sr_list:
+                pl_i = int(sr["power_level"])
+                role_pl_by_id[sr["id"]] = pl_i
+                if pl_i == 100:
+                    continue
+                tag = {"name": sr["name"]}
+                if sr.get("color") and pl_i != 0:
+                    tag["color"] = sr["color"]
+                dynamic_tags[str(pl_i)] = tag
+        mr_raw = subprocess.check_output([*psql_args(), "-c", """
+            SELECT coalesce(json_agg(json_build_object(
+                'account_id', account_id, 'role_id', role_id
+            )), '[]'::json) FROM member_roles
+        """], text=True, stderr=subprocess.DEVNULL)
+        for mr in json.loads(mr_raw):
+            member_roles_map.setdefault(mr["account_id"], []).append(mr["role_id"])
+        ov_raw = subprocess.check_output([*psql_args(), "-c", """
+            SELECT coalesce(json_agg(json_build_object(
+                'room_id', room_id, 'role_id', role_id, 'allow_view', allow_view
+            )), '[]'::json) FROM channel_overrides WHERE allow_view IS NOT NULL
+        """], text=True, stderr=subprocess.DEVNULL)
+        for ov in json.loads(ov_raw):
+            channel_view_overrides.setdefault(ov["room_id"], {})[ov["role_id"]] = bool(ov["allow_view"])
+    except Exception:
+        pass
+
     desired_pl = {}
     member_meta = {}
     for rec in records:
         mxid = f"@{rec['localpart']}:{matrix.domain}"
+        explicit_roles = member_roles_map.get(rec.get("account_id"), [])
+        rec["explicit_roles"] = explicit_roles
         member_meta[mxid] = rec
-        desired_pl[mxid] = power_level_for(
-            rec["role"], rec["badges"], banned=rec["banned"], muted=rec["muted"],
-            localpart=rec["localpart"],
-        )
+        if rec["banned"]:
+            desired_pl[mxid] = 0
+        elif rec["muted"] or "muted" in explicit_roles:
+            desired_pl[mxid] = -1
+        elif rec["localpart"] and rec["localpart"].strip().lower() in OWNER_LOCALPARTS:
+            desired_pl[mxid] = 100
+        elif explicit_roles and role_pl_by_id:
+            desired_pl[mxid] = max((role_pl_by_id.get(r, 0) for r in explicit_roles), default=0)
+        else:
+            desired_pl[mxid] = power_level_for(
+                rec["role"], rec["badges"], banned=rec["banned"], muted=rec["muted"],
+                localpart=rec["localpart"],
+            )
 
     joined = set(matrix.call("GET", "/joined_rooms")["joined_rooms"])
 
@@ -550,22 +603,23 @@ def sync(matrix, lock_session, only_localpart=None):
         for r_alias, _r_name, _r_topic, r_vis, _r_pl, r_access in rooms:
             targets.append((r_alias, r_vis, r_access))
 
+    seen_rooms = set()
     for alias, vis, access_group in targets:
         room = matrix.find(alias)
         if room is None or room not in joined:
             if vis == "public":
                 raise RuntimeError(f"The provisioning account must be in #{alias}")
             continue
+        seen_rooms.add(room)
         levels = matrix.state(room, "m.room.power_levels")
         users = dict(levels["users"])
         if users.get(matrix.owner) != 100:
             raise RuntimeError(f"The provisioning account must own #{alias}")
         room_path = "/rooms/" + urllib.parse.quote(room, safe="")
         members = matrix.call("GET", room_path + "/joined_members")["joined"]
+        room_ov = channel_view_overrides.get(room, {})
 
         # Reconcile bans, private room invites/kicks, and staff/role power levels.
-        # Setting power levels proactively (even before join completes) ensures staff
-        # have their role & color tag immediately on first sign-in.
         for user, level in desired_pl.items():
             if user == matrix.owner:
                 raise RuntimeError("The provisioning account overlaps a Raye account")
@@ -577,7 +631,11 @@ def sync(matrix, lock_session, only_localpart=None):
                 continue
             allowed = True
             if vis == "private" and access_group:
-                allowed = has_private_access(access_group, rec["role"], rec["badges"], banned=rec["banned"])
+                allowed = (
+                    level >= 70
+                    or has_private_access(access_group, rec["role"], rec["badges"], banned=rec["banned"])
+                    or any(room_ov.get(r) is True for r in rec["explicit_roles"])
+                )
                 if allowed and user not in members:
                     matrix.invite(room, user)
                 elif not allowed:
@@ -586,7 +644,6 @@ def sync(matrix, lock_session, only_localpart=None):
                     users.pop(user, None)
                     continue
             if level != 0 and allowed:
-                # Matrix forbids demoting another user who already has PL 100.
                 if users.get(user, 0) >= 100 and level < 100:
                     continue
                 users[user] = level
@@ -599,13 +656,59 @@ def sync(matrix, lock_session, only_localpart=None):
                 raise RuntimeError("Lost the PostgreSQL advisory lock during Matrix room sync")
             levels["users"] = users
             matrix.state(room, "m.room.power_levels", data=levels)
-        # Keep identical Discord role tags across every single room & space
         current_tags = matrix.state(room, "in.cinny.room.power_level_tags", missing=True)
-        if current_tags != POWER_LEVEL_TAGS:
+        if current_tags != dynamic_tags:
             try:
-                matrix.state(room, "in.cinny.room.power_level_tags", data=POWER_LEVEL_TAGS)
+                matrix.state(room, "in.cinny.room.power_level_tags", data=dynamic_tags)
             except RuntimeError:
                 pass
+
+    # Also keep custom channels created via Server Settings synced with dynamic_tags & global roles
+    for room in sorted(joined - seen_rooms):
+        try:
+            rname = (matrix.state(room, "m.room.name", missing=True) or {}).get("name", "")
+            if "Admin Room" in rname:
+                continue
+            levels = matrix.state(room, "m.room.power_levels")
+            users = dict(levels["users"])
+            if users.get(matrix.owner) != 100:
+                continue
+            jr = (matrix.state(room, "m.room.join_rules", missing=True) or {}).get("join_rule", "invite")
+            is_priv = jr != "public"
+            room_path = "/rooms/" + urllib.parse.quote(room, safe="")
+            members = matrix.call("GET", room_path + "/joined_members")["joined"]
+            room_ov = channel_view_overrides.get(room, {})
+            for user, level in desired_pl.items():
+                if user == matrix.owner:
+                    continue
+                rec = member_meta[user]
+                if rec["banned"]:
+                    if user in members:
+                        matrix.ban(room, user)
+                    users.pop(user, None)
+                    continue
+                if is_priv:
+                    allowed = level >= 70 or any(room_ov.get(r) is True for r in rec["explicit_roles"])
+                    if allowed and user not in members:
+                        matrix.invite(room, user)
+                    elif not allowed and user in members and users.get(user, 0) < 100:
+                        matrix.kick(room, user, reason="Channel permissions updated")
+                        users.pop(user, None)
+                        continue
+                if level != 0:
+                    if users.get(user, 0) < 100:
+                        users[user] = level
+                else:
+                    if users.get(user, 0) < 100:
+                        users.pop(user, None)
+            if users != levels["users"]:
+                levels["users"] = users
+                matrix.state(room, "m.room.power_levels", data=levels)
+            current_tags = matrix.state(room, "in.cinny.room.power_level_tags", missing=True)
+            if current_tags != dynamic_tags:
+                matrix.state(room, "in.cinny.room.power_level_tags", data=dynamic_tags)
+        except Exception:
+            pass
 
 
 def main():

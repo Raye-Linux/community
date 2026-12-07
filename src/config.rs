@@ -5,6 +5,14 @@ use base64::Engine;
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use uuid::Uuid;
 
+pub fn default_stun_urls() -> Vec<String> {
+    vec![
+        "stun:stun.l.google.com:19302".into(),
+        "stun:stun1.l.google.com:19302".into(),
+        "stun:stun.cloudflare.com:3478".into(),
+    ]
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     pub database_url: String,
@@ -31,6 +39,14 @@ pub struct Config {
     /// Accounts made staff at sign-in, only when the ticket carries no role
     /// (an account server older than roles). The account's role wins.
     pub staff: Vec<Uuid>,
+    /// STUN server URLs advertised to WebRTC peers.
+    pub stun_urls: Vec<String>,
+    /// TURN server URLs (coturn REST auth) for restrictive NAT/firewall fallback.
+    pub turn_urls: Vec<String>,
+    /// Shared HMAC secret with coturn (`static-auth-secret`) for short-lived TURN credentials.
+    pub turn_secret: Option<String>,
+    /// Short-lived TURN credential TTL in seconds.
+    pub turn_ttl_secs: u64,
 }
 
 /// Plain http only on the loopback.
@@ -78,6 +94,18 @@ impl Config {
                 Ok::<_, &str>(SigningKey::from_bytes(&bytes))
             })
             .transpose()?;
+        let stun_urls = match var("RAYE_COMMUNITY_STUN_URLS") {
+            Some(raw) => raw.split(',').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect(),
+            None => default_stun_urls(),
+        };
+        let turn_urls = match var("RAYE_COMMUNITY_TURN_URLS") {
+            Some(raw) => raw.split(',').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect(),
+            None => vec![],
+        };
+        let turn_ttl_secs = match var("RAYE_COMMUNITY_TURN_TTL_SECS") {
+            Some(raw) => raw.parse::<u64>().map_err(|e| format!("RAYE_COMMUNITY_TURN_TTL_SECS: {e}"))?.clamp(60, 86400),
+            None => 3600,
+        };
         Ok(Config {
             database_url: need("RAYE_COMMUNITY_DATABASE_URL")?,
             listen: var("RAYE_COMMUNITY_LISTEN")
@@ -99,6 +127,10 @@ impl Config {
                 .unwrap_or_else(|| "rayelinux.com".into()),
             matrix_admin_token: var("RAYE_MATRIX_ADMIN_TOKEN"),
             matrix_rooms_script: var("RAYE_MATRIX_ROOMS_SCRIPT"),
+            stun_urls,
+            turn_urls,
+            turn_secret: var("RAYE_COMMUNITY_TURN_SECRET"),
+            turn_ttl_secs,
         })
     }
 }

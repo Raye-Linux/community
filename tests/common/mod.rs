@@ -3,7 +3,11 @@
 //! return), the router, and tickets signed with a test key.
 #![allow(dead_code)]
 
+use std::collections::HashSet;
+use std::future::Future;
 use std::net::SocketAddr;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
 use axum::extract::connect_info::MockConnectInfo;
@@ -13,6 +17,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use ed25519_dalek::{Signer, SigningKey};
 use http_body_util::BodyExt;
+use raye_community::calls::MembershipOracle;
 use raye_community::{router, AppState, Config, Shared, MIGRATOR};
 use serde_json::{json, Value};
 use sqlx::postgres::PgPoolOptions;
@@ -42,15 +47,32 @@ fn with_db(url: &str, name: &str) -> String {
 }
 
 pub async fn app_with(staff: Vec<Uuid>) -> Option<App> {
-    build(staff, None).await
+    build(staff, None, None).await
 }
 
 /// The same, with a Matrix signing key, so the token route is mounted.
 pub async fn app_matrix() -> Option<App> {
-    build(vec![], Some(SigningKey::from_bytes(&[9u8; 32]))).await
+    build(vec![], Some(SigningKey::from_bytes(&[9u8; 32])), None).await
 }
 
-async fn build(staff: Vec<Uuid>, matrix_key: Option<SigningKey>) -> Option<App> {
+/// Test-only Matrix membership: a fixed table instead of the homeserver.
+/// Production never uses it (`AppState::new` asks Matrix and fails closed).
+#[derive(Default)]
+pub struct FakeMembership(pub Mutex<HashSet<(String, String)>>);
+
+impl MembershipOracle for FakeMembership {
+    fn is_joined<'a>(&'a self, _: &'a AppState, room: &'a str, mxid: &'a str) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>> {
+        let ok = self.0.lock().unwrap().contains(&(room.to_owned(), mxid.to_owned()));
+        Box::pin(async move { ok })
+    }
+}
+
+/// Matrix routes mounted, Matrix membership answered by `joined`.
+pub async fn app_calls(joined: Arc<FakeMembership>) -> Option<App> {
+    build(vec![], Some(SigningKey::from_bytes(&[9u8; 32])), Some(joined)).await
+}
+
+async fn build(staff: Vec<Uuid>, matrix_key: Option<SigningKey>, joined: Option<Arc<FakeMembership>>) -> Option<App> {
     let Ok(admin_url) = std::env::var("RAYE_COMMUNITY_TEST_DB") else {
         eprintln!("RAYE_COMMUNITY_TEST_DB is not set, skipping");
         return None;
@@ -73,8 +95,15 @@ async fn build(staff: Vec<Uuid>, matrix_key: Option<SigningKey>) -> Option<App> 
         matrix_admin_token: None,
         matrix_rooms_script: None,
         staff,
+        stun_urls: raye_community::config::default_stun_urls(),
+        turn_urls: vec![],
+        turn_secret: None,
+        turn_ttl_secs: 3600,
     };
-    let state = AppState::new(pool.clone(), config);
+    let state = match joined {
+        Some(j) => AppState::with_membership(pool.clone(), config, j),
+        None => AppState::new(pool.clone(), config),
+    };
     let router = router(state.clone());
     Some(App { router, state, pool, admin_url, name })
 }

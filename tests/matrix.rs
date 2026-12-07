@@ -21,6 +21,10 @@ async fn matrix_is_not_routed_without_a_signing_key() {
         matrix_domain: "rayelinux.com".into(),
         matrix_admin_token: None,
         matrix_rooms_script: None,
+        stun_urls: raye_community::config::default_stun_urls(),
+        turn_urls: vec![],
+        turn_secret: None,
+        turn_ttl_secs: 3600,
     };
     let pool = PgPoolOptions::new()
         .connect_lazy("postgres://localhost/unused")

@@ -202,6 +202,42 @@ async fn production_membership_check_fails_closed_without_a_matrix_token() {
 }
 
 #[tokio::test]
+async fn only_administrators_manage_the_server() {
+    let Some(b) = Bench::new().await else { return };
+    let (ana, _) = b.person("Ana", |_| {}).await;
+    let (bob, _) = b.person("Bob", |_| {}).await;
+    let room = "!v:rayelinux.com";
+    b.voice(room, false, 0).await;
+    let chan = format!("/api/server/channels/{}", enc(room));
+    let attempts = [
+        (Method::POST, "/api/server/channels".to_string(), json!({"name": "mine", "kind": "voice"})),
+        (Method::POST, "/api/server/categories".to_string(), json!({"name": "Mine"})),
+        (Method::PUT, format!("/api/server/categories/{}", enc("!c:rayelinux.com")), json!({"name": "Mine"})),
+        (Method::DELETE, format!("/api/server/categories/{}", enc("!c:rayelinux.com")), json!({})),
+        (Method::PUT, chan.clone(), json!({"name": "renamed", "user_limit": 99})),
+        (Method::DELETE, chan, json!({})),
+        (Method::POST, "/api/server/channels/reorder".to_string(), json!({"items": [{"room_id": room, "position": 0}]})),
+        (Method::POST, "/api/server/roles".to_string(), json!({"name": "Mine", "color": "#ffffff", "power_level": 100, "permissions": {"administrator": true}})),
+        (Method::PUT, format!("/api/server/members/{}/roles", ana.id), json!({"role_ids": ["admin"]})),
+        (Method::PUT, format!("/api/server/members/{}/roles", bob.id), json!({"role_ids": ["admin"]})),
+        (Method::POST, "/api/channels".to_string(), json!({"slug": "mine", "name": "mine", "topic": ""})),
+    ];
+    for (method, path, body) in attempts {
+        let (s, _) = b.app.req(&ana, method.clone(), &path, Some(body)).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "a member reached {method} {path}");
+    }
+    let n: (i64,) = sqlx::query_as("SELECT count(*) FROM channel_metadata").fetch_one(&b.app.pool).await.unwrap();
+    assert_eq!(n.0, 1, "nothing was created");
+    assert_eq!(b.app.req(&ana, Method::GET, "/api/server/state", None).await.0, StatusCode::FORBIDDEN);
+    let (s, meta) = b.app.req(&ana, Method::GET, "/api/channels/meta", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!((meta["permissions"]["is_admin"].as_bool(), meta["permissions"]["can_manage_channels"].as_bool()), (Some(false), Some(false)));
+    // Private conversations stay open to everyone.
+    let (s, _) = b.app.req(&ana, Method::GET, "/api/dm/members", None).await;
+    assert_eq!(s, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn the_server_enforces_mutes_and_moderators_act() {
     let Some(b) = Bench::new().await else { return };
     let (ana, ana_mx) = b.person("Ana", |_| {}).await;

@@ -70,7 +70,9 @@ pub fn router(state: Shared) -> Router {
     };
     let mut routes = Router::new();
     if state.config.matrix_key.is_some() {
-        routes = routes.route("/api/matrix/token", post(matrix::token));
+        routes = routes
+            .route("/api/matrix/token", post(matrix::token))
+            .route("/api/matrix/sync-profile", post(matrix::sync_profile));
     }
     routes
         .route("/api/auth/state", post(auth::issue_state))

@@ -1,16 +1,1118 @@
+diff --git a/src/app/components/room-intro/RoomIntro.tsx b/src/app/components/room-intro/RoomIntro.tsx
+index ce55099..cf107c3 100644
+--- a/src/app/components/room-intro/RoomIntro.tsx
++++ b/src/app/components/room-intro/RoomIntro.tsx
+@@ -77,9 +77,7 @@ export const RoomIntro = as<'div', RoomIntroProps>(({ room, ...props }, ref) =>
+           )}
+         </Box>
+         <Box gap="200" wrap="Wrap">
+-          <Button onClick={() => setInvitePrompt(true)} variant="Secondary" size="300" radii="300">
+-            <Text size="B300">Invite Member</Text>
+-          </Button>
++
+ 
+           {invitePrompt && (
+             <InviteUserPrompt room={room} requestClose={() => setInvitePrompt(false)} />
+diff --git a/src/app/components/user-profile/UserHero.tsx b/src/app/components/user-profile/UserHero.tsx
+index 0e7fb74..9beb72b 100644
+--- a/src/app/components/user-profile/UserHero.tsx
++++ b/src/app/components/user-profile/UserHero.tsx
+@@ -40,7 +40,7 @@ export function UserHero({ userId, avatarUrl, presence }: UserHeroProps) {
+         }}
+       >
+         {avatarUrl && (
+-          <img className={css.UserHeroCover} src={avatarUrl} alt={userId} draggable="false" />
++          <img className={css.UserHeroCover} src={avatarUrl} alt={userId.replace(/^@raye-/, '@').replace(/:.*$/, '')} draggable="false" />
+         )}
+       </div>
+       <div className={css.UserHeroAvatarContainer}>
+@@ -58,9 +58,9 @@ export function UserHero({ userId, avatarUrl, presence }: UserHeroProps) {
+           >
+             <UserAvatar
+               className={css.UserHeroAvatarImg}
+-              userId={userId}
++              userId={userId.replace(/^@raye-/, '@').replace(/:.*$/, '')}
+               src={avatarUrl}
+-              alt={userId}
++              alt={userId.replace(/^@raye-/, '@').replace(/:.*$/, '')}
+               renderFallback={() => <Icon size="500" src={Icons.User} filled />}
+             />
+           </Avatar>
+@@ -79,7 +79,7 @@ export function UserHero({ userId, avatarUrl, presence }: UserHeroProps) {
+                 <Modal size="500" onContextMenu={(evt: any) => evt.stopPropagation()}>
+                   <ImageViewer
+                     src={viewAvatar}
+-                    alt={userId}
++                    alt={userId.replace(/^@raye-/, '@').replace(/:.*$/, '')}
+                     requestClose={() => setViewAvatar(undefined)}
+                   />
+                 </Modal>
+diff --git a/src/app/components/user-profile/UserRoomProfile.tsx b/src/app/components/user-profile/UserRoomProfile.tsx
+index 78d201e..af7f75e 100644
+--- a/src/app/components/user-profile/UserRoomProfile.tsx
++++ b/src/app/components/user-profile/UserRoomProfile.tsx
+@@ -78,24 +78,8 @@ export function UserRoomProfile({ userId }: UserRoomProfileProps) {
+         <Box direction="Column" gap="400">
+           <Box gap="400" alignItems="Start">
+             <UserHeroName displayName={displayName} userId={userId} />
+-            {userId !== myUserId && (
+-              <Box shrink="No">
+-                <Button
+-                  size="300"
+-                  variant="Primary"
+-                  fill="Solid"
+-                  radii="300"
+-                  before={<Icon size="50" src={Icons.Message} filled />}
+-                  onClick={handleMessage}
+-                >
+-                  <Text size="B300">Message</Text>
+-                </Button>
+-              </Box>
+-            )}
+           </Box>
+           <Box alignItems="Center" gap="200" wrap="Wrap">
+-            {server && <ServerChip server={server} />}
+-            <ShareChip userId={userId} />
+             {creator ? <CreatorChip /> : <PowerChip userId={userId} />}
+             {userId !== myUserId && <MutualRoomsChip userId={userId} />}
+             {userId !== myUserId && <OptionsChip userId={userId} />}
+diff --git a/src/app/features/room-settings/RoomSettings.tsx b/src/app/features/room-settings/RoomSettings.tsx
+index 8601c36..f1806e4 100644
+--- a/src/app/features/room-settings/RoomSettings.tsx
++++ b/src/app/features/room-settings/RoomSettings.tsx
+@@ -47,11 +47,6 @@ const useRoomSettingsMenuItems = (): RoomSettingsMenuItem[] =>
+         name: 'Emojis & Stickers',
+         icon: Icons.Smile,
+       },
+-      {
+-        page: RoomSettingsPage.DeveloperToolsPage,
+-        name: 'Developer Tools',
+-        icon: Icons.Terminal,
+-      },
+     ],
+     []
+   );
+diff --git a/src/app/features/room/MembersDrawer.tsx b/src/app/features/room/MembersDrawer.tsx
+index d920507..84cf15d 100644
+--- a/src/app/features/room/MembersDrawer.tsx
++++ b/src/app/features/room/MembersDrawer.tsx
+@@ -70,9 +70,16 @@ function MemberDrawerHeader({ room }: MemberDrawerHeaderProps) {
+     <Header className={css.MembersDrawerHeader} variant="Background" size="600">
+       <Box grow="Yes" alignItems="Center" gap="200">
+         <Box grow="Yes" alignItems="Center" gap="200">
+-          <Text title={`${room.getJoinedMemberCount()} Members`} size="H5" truncate>
+-            {`${millify(room.getJoinedMemberCount())} Members`}
+-          </Text>
++          {(() => {
++            const rawCount = room.getJoinedMemberCount();
++            const hasSystemAdmin = room.getJoinedMembers().some((m) => m.userId.startsWith('@raye-admin:'));
++            const visibleCount = Math.max(0, rawCount - (hasSystemAdmin ? 1 : 0));
++            return (
++              <Text title={`${visibleCount} Members`} size="H5" truncate>
++                {`${millify(visibleCount)} Members`}
++              </Text>
++            );
++          })()}
+         </Box>
+         <Box shrink="No" alignItems="Center">
+           <TooltipProvider
+@@ -152,10 +159,20 @@ function MemberItem({
+         )
+       }
+     >
+-      <Box grow="Yes">
++      <Box grow="Yes" alignItems="Center" gap="200">
+         <Text size="T400" truncate>
+           {name}
+         </Text>
++        {(member.powerLevel === 60 ||
++          member.powerLevel === 95 ||
++          member.userId.startsWith('@raye-assistant:') ||
++          member.userId.startsWith('@raye-staff:')) && (
++          <Badge size="400" variant="Primary" fill="Solid" radii="300">
++            <Text as="span" size="L400">
++              BOT
++            </Text>
++          </Badge>
++        )}
+       </Box>
+     </MenuItem>
+   );
+@@ -203,9 +220,35 @@ export function MembersDrawer({ room, members }: MembersDrawerProps) {
+ 
+   const typingMembers = useRoomTypingMember(room.roomId);
+ 
++  const isRayeBotMember = useCallback(
++    (m: RoomMember) =>
++      m.powerLevel === 60 ||
++      m.powerLevel === 95 ||
++      m.userId.startsWith('@raye-assistant:') ||
++      m.userId.startsWith('@raye-staff:'),
++    []
++  );
++  const displayPowerSort = useCallback(
++    (a: RoomMember, b: RoomMember) => {
++      const aBot = isRayeBotMember(a);
++      const bBot = isRayeBotMember(b);
++      if (aBot && bBot) return 0;
++      const aPl = aBot ? 60 : getPowerLevel(a.userId);
++      const bPl = bBot ? 60 : getPowerLevel(b.userId);
++      if (aPl !== bPl) return bPl - aPl;
++      return memberPowerSort(a, b);
++    },
++    [isRayeBotMember, getPowerLevel, memberPowerSort]
++  );
++
+   const filteredMembers = useMemo(
+-    () => members.filter(membershipFilter.filterFn).sort(memberSort.sortFn).sort(memberPowerSort),
+-    [members, membershipFilter, memberSort, memberPowerSort]
++    () =>
++      members
++        .filter((m) => !m.userId.startsWith('@raye-admin:'))
++        .filter(membershipFilter.filterFn)
++        .sort(memberSort.sortFn)
++        .sort(displayPowerSort),
++    [members, membershipFilter, memberSort, displayPowerSort]
+   );
+ 
+   const [result, search, resetSearch] = useAsyncSearch(
+diff --git a/src/app/features/room/RoomViewHeader.tsx b/src/app/features/room/RoomViewHeader.tsx
+index 8089b5e..9ae8446 100644
+--- a/src/app/features/room/RoomViewHeader.tsx
++++ b/src/app/features/room/RoomViewHeader.tsx
+@@ -162,30 +162,7 @@ const RoomMenu = forwardRef<HTMLDivElement, RoomMenuProps>(({ room, requestClose
+       </Box>
+       <Line variant="Surface" size="300" />
+       <Box direction="Column" gap="100" style={{ padding: config.space.S100 }}>
+-        <MenuItem
+-          onClick={handleInvite}
+-          variant="Primary"
+-          fill="None"
+-          size="300"
+-          after={<Icon size="100" src={Icons.UserPlus} />}
+-          radii="300"
+-          aria-pressed={invitePrompt}
+-          disabled={!canInvite}
+-        >
+-          <Text style={{ flexGrow: 1 }} as="span" size="T300" truncate>
+-            Invite
+-          </Text>
+-        </MenuItem>
+-        <MenuItem
+-          onClick={handleCopyLink}
+-          size="300"
+-          after={<Icon size="100" src={Icons.Link} />}
+-          radii="300"
+-        >
+-          <Text style={{ flexGrow: 1 }} as="span" size="T300" truncate>
+-            Copy Link
+-          </Text>
+-        </MenuItem>
++
+         <MenuItem
+           onClick={handleOpenSettings}
+           size="300"
+diff --git a/src/app/features/room/message/Message.tsx b/src/app/features/room/message/Message.tsx
+index 2d87e9b..efb4131 100644
+--- a/src/app/features/room/message/Message.tsx
++++ b/src/app/features/room/message/Message.tsx
+@@ -1,5 +1,6 @@
+ import {
+   Avatar,
++  Badge,
+   Box,
+   Button,
+   Dialog,
+@@ -323,31 +324,7 @@ export const MessageCopyLinkItem = as<
+     mEvent: MatrixEvent;
+     onClose?: () => void;
+   }
+->(({ room, mEvent, onClose, ...props }, ref) => {
+-  const mx = useMatrixClient();
+-
+-  const handleCopy = () => {
+-    const eventId = mEvent.getId();
+-    if (!eventId) return;
+-    copyToClipboard(getMatrixToRoomEvent(room.roomId, eventId, getViaServers(room)));
+-    onClose?.();
+-  };
+-
+-  return (
+-    <MenuItem
+-      size="300"
+-      after={<Icon size="100" src={Icons.Link} />}
+-      radii="300"
+-      onClick={handleCopy}
+-      {...props}
+-      ref={ref}
+-    >
+-      <Text className={css.MessageMenuItemText} as="span" size="T300" truncate>
+-        Copy Link
+-      </Text>
+-    </MenuItem>
+-  );
+-});
++>(() => null);
+ 
+ export const MessagePinItem = as<
+   'button',
+@@ -765,19 +742,18 @@ export const Message = as<'div', MessageProps>(
+               <UsernameBold>{senderDisplayName}</UsernameBold>
+             </Text>
+           </Username>
++          {(memberPowerTag?.name === 'Bot' ||
++            senderId.startsWith('@raye-assistant:') ||
++            senderId.startsWith('@raye-staff:')) && (
++            <Badge size="400" variant="Primary" fill="Solid" radii="300">
++              <Text as="span" size="L400">
++                BOT
++              </Text>
++            </Badge>
++          )}
+           {tagIconSrc && <PowerIcon size="100" iconSrc={tagIconSrc} />}
+         </Box>
+         <Box shrink="No" gap="100">
+-          {messageLayout === MessageLayout.Modern && hover && (
+-            <>
+-              <Text as="span" size="T200" priority="300">
+-                {senderId}
+-              </Text>
+-              <Text as="span" size="T200" priority="300">
+-                |
+-              </Text>
+-            </>
+-          )}
+           <Time
+             ts={mEvent.getTs()}
+             compact={messageLayout === MessageLayout.Compact}
+diff --git a/src/app/features/settings/Settings.tsx b/src/app/features/settings/Settings.tsx
+index 5e1a20f..d648a2e 100644
+--- a/src/app/features/settings/Settings.tsx
++++ b/src/app/features/settings/Settings.tsx
+@@ -78,11 +78,6 @@ const useSettingsMenuItems = (): SettingsMenuItem[] =>
+         name: 'Emojis & Stickers',
+         icon: Icons.Smile,
+       },
+-      {
+-        page: SettingsPages.DeveloperToolsPage,
+-        name: 'Developer Tools',
+-        icon: Icons.Terminal,
+-      },
+       {
+         page: SettingsPages.AboutPage,
+         name: 'About',
+@@ -225,9 +220,6 @@ export function Settings({ initialPage, requestClose }: SettingsProps) {
+       {activePage === SettingsPages.EmojisStickersPage && (
+         <EmojisStickers requestClose={handlePageRequestClose} />
+       )}
+-      {activePage === SettingsPages.DeveloperToolsPage && (
+-        <DeveloperTools requestClose={handlePageRequestClose} />
+-      )}
+       {activePage === SettingsPages.AboutPage && <About requestClose={handlePageRequestClose} />}
+     </PageRoot>
+   );
+diff --git a/src/app/features/settings/about/About.tsx b/src/app/features/settings/about/About.tsx
+index d3dcde9..83f0e5d 100644
+--- a/src/app/features/settings/about/About.tsx
++++ b/src/app/features/settings/about/About.tsx
+@@ -1,10 +1,10 @@
+ import React from 'react';
+-import { Box, Text, IconButton, Icon, Icons, Scroll, Button, config, toRem } from 'folds';
++import { Box, Text, IconButton, Icon, Icons, Scroll, Button, toRem } from 'folds';
+ import { Page, PageContent, PageHeader } from '../../../components/page';
+ import { SequenceCard } from '../../../components/sequence-card';
+ import { SequenceCardStyle } from '../styles.css';
+ import { SettingTile } from '../../../components/setting-tile';
+-import CinnySVG from '../../../../../public/res/svg/cinny.svg';
++import RayeLogo from '../../../../../public/raye-logo.png';
+ import { clearCacheAndReload } from '../../../../client/initMatrix';
+ import { useMatrixClient } from '../../../hooks/useMatrixClient';
+ 
+@@ -38,45 +38,31 @@ export function About({ requestClose }: AboutProps) {
+                 <Box shrink="No">
+                   <img
+                     style={{ width: toRem(60), height: toRem(60) }}
+-                    src={CinnySVG}
+-                    alt="Cinny logo"
++                    src={RayeLogo}
++                    alt="Raye Linux logo"
+                   />
+                 </Box>
+                 <Box direction="Column" gap="300">
+                   <Box direction="Column" gap="100">
+                     <Box gap="100" alignItems="End">
+-                      <Text size="H3">Cinny</Text>
+-                      <Text size="T200">v4.12.8</Text>
++                      <Text size="H3">Raye Community</Text>
++                      <Text size="T200">v1.0.0</Text>
+                     </Box>
+-                    <Text>Yet another matrix client.</Text>
++                    <Text>The official community for Raye Linux.</Text>
+                   </Box>
+ 
+                   <Box gap="200" wrap="Wrap">
+                     <Button
+                       as="a"
+-                      href="https://github.com/cinnyapp/cinny"
++                      href="https://rayelinux.com"
+                       rel="noreferrer noopener"
+                       target="_blank"
+-                      variant="Secondary"
++                      variant="Primary"
+                       fill="Soft"
+                       size="300"
+                       radii="300"
+-                      before={<Icon src={Icons.Code} size="100" filled />}
+                     >
+-                      <Text size="B300">Source Code</Text>
+-                    </Button>
+-                    <Button
+-                      as="a"
+-                      href="https://cinny.in/#sponsor"
+-                      rel="noreferrer noopener"
+-                      target="_blank"
+-                      variant="Critical"
+-                      fill="Soft"
+-                      size="300"
+-                      radii="300"
+-                      before={<Icon src={Icons.Heart} size="100" filled />}
+-                    >
+-                      <Text size="B300">Support</Text>
++                      <Text size="B300">rayelinux.com</Text>
+                     </Button>
+                   </Box>
+                 </Box>
+@@ -91,7 +77,7 @@ export function About({ requestClose }: AboutProps) {
+                 >
+                   <SettingTile
+                     title="Clear Cache & Reload"
+-                    description="Clear all your locally stored data and reload from server."
++                    description="Clear locally cached data and reload Raye Community."
+                     after={
+                       <Button
+                         onClick={() => clearCacheAndReload(mx)}
+@@ -107,134 +93,6 @@ export function About({ requestClose }: AboutProps) {
+                   />
+                 </SequenceCard>
+               </Box>
+-              <Box direction="Column" gap="100">
+-                <Text size="L400">Credits</Text>
+-                <SequenceCard
+-                  className={SequenceCardStyle}
+-                  variant="SurfaceVariant"
+-                  direction="Column"
+-                  gap="400"
+-                >
+-                  <Box
+-                    as="ul"
+-                    direction="Column"
+-                    gap="200"
+-                    style={{
+-                      margin: 0,
+-                      paddingLeft: config.space.S400,
+-                    }}
+-                  >
+-                    <li>
+-                      <Text size="T300">
+-                        The{' '}
+-                        <a
+-                          href="https://github.com/matrix-org/matrix-js-sdk"
+-                          rel="noreferrer noopener"
+-                          target="_blank"
+-                        >
+-                          matrix-js-sdk
+-                        </a>{' '}
+-                        is ©{' '}
+-                        <a
+-                          href="https://matrix.org/foundation"
+-                          rel="noreferrer noopener"
+-                          target="_blank"
+-                        >
+-                          The Matrix.org Foundation C.I.C
+-                        </a>{' '}
+-                        used under the terms of{' '}
+-                        <a
+-                          href="http://www.apache.org/licenses/LICENSE-2.0"
+-                          rel="noreferrer noopener"
+-                          target="_blank"
+-                        >
+-                          Apache 2.0
+-                        </a>
+-                        .
+-                      </Text>
+-                    </li>
+-                    <li>
+-                      <Text size="T300">
+-                        The{' '}
+-                        <a
+-                          href="https://github.com/mozilla/twemoji-colr"
+-                          target="_blank"
+-                          rel="noreferrer noopener"
+-                        >
+-                          twemoji-colr
+-                        </a>{' '}
+-                        font is ©{' '}
+-                        <a href="https://mozilla.org/" target="_blank" rel="noreferrer noopener">
+-                          Mozilla Foundation
+-                        </a>{' '}
+-                        used under the terms of{' '}
+-                        <a
+-                          href="http://www.apache.org/licenses/LICENSE-2.0"
+-                          target="_blank"
+-                          rel="noreferrer noopener"
+-                        >
+-                          Apache 2.0
+-                        </a>
+-                        .
+-                      </Text>
+-                    </li>
+-                    <li>
+-                      <Text size="T300">
+-                        The{' '}
+-                        <a
+-                          href="https://twemoji.twitter.com"
+-                          target="_blank"
+-                          rel="noreferrer noopener"
+-                        >
+-                          Twemoji
+-                        </a>{' '}
+-                        emoji art is ©{' '}
+-                        <a
+-                          href="https://twemoji.twitter.com"
+-                          target="_blank"
+-                          rel="noreferrer noopener"
+-                        >
+-                          Twitter, Inc and other contributors
+-                        </a>{' '}
+-                        used under the terms of{' '}
+-                        <a
+-                          href="https://creativecommons.org/licenses/by/4.0/"
+-                          target="_blank"
+-                          rel="noreferrer noopener"
+-                        >
+-                          CC-BY 4.0
+-                        </a>
+-                        .
+-                      </Text>
+-                    </li>
+-                    <li>
+-                      <Text size="T300">
+-                        The{' '}
+-                        <a
+-                          href="https://material.io/design/sound/sound-resources.html"
+-                          target="_blank"
+-                          rel="noreferrer noopener"
+-                        >
+-                          Material sound resources
+-                        </a>{' '}
+-                        are ©{' '}
+-                        <a href="https://google.com" target="_blank" rel="noreferrer noopener">
+-                          Google
+-                        </a>{' '}
+-                        used under the terms of{' '}
+-                        <a
+-                          href="https://creativecommons.org/licenses/by/4.0/"
+-                          target="_blank"
+-                          rel="noreferrer noopener"
+-                        >
+-                          CC-BY 4.0
+-                        </a>
+-                        .
+-                      </Text>
+-                    </li>
+-                  </Box>
+-                </SequenceCard>
+-              </Box>
+             </Box>
+           </PageContent>
+         </Scroll>
+diff --git a/src/app/features/settings/account/Account.tsx b/src/app/features/settings/account/Account.tsx
+index c4b56e4..4135b2d 100644
+--- a/src/app/features/settings/account/Account.tsx
++++ b/src/app/features/settings/account/Account.tsx
+@@ -1,9 +1,7 @@
+ import React from 'react';
+ import { Box, Text, IconButton, Icon, Icons, Scroll } from 'folds';
+ import { Page, PageContent, PageHeader } from '../../../components/page';
+-import { MatrixId } from './MatrixId';
+ import { Profile } from './Profile';
+-import { ContactInformation } from './ContactInfo';
+ import { IgnoredUserList } from './IgnoredUserList';
+ 
+ type AccountProps = {
+@@ -31,8 +29,6 @@ export function Account({ requestClose }: AccountProps) {
+           <PageContent>
+             <Box direction="Column" gap="700">
+               <Profile />
+-              <MatrixId />
+-              <ContactInformation />
+               <IgnoredUserList />
+             </Box>
+           </PageContent>
+diff --git a/src/app/features/settings/account/Profile.tsx b/src/app/features/settings/account/Profile.tsx
+index e982a79..0976c94 100644
+--- a/src/app/features/settings/account/Profile.tsx
++++ b/src/app/features/settings/account/Profile.tsx
+@@ -1,324 +1,62 @@
+-import React, {
+-  ChangeEventHandler,
+-  FormEventHandler,
+-  useCallback,
+-  useEffect,
+-  useMemo,
+-  useState,
+-} from 'react';
+-import {
+-  Box,
+-  Text,
+-  IconButton,
+-  Icon,
+-  Icons,
+-  Input,
+-  Avatar,
+-  Button,
+-  Overlay,
+-  OverlayBackdrop,
+-  OverlayCenter,
+-  Modal,
+-  Dialog,
+-  Header,
+-  config,
+-  Spinner,
+-} from 'folds';
+-import FocusTrap from 'focus-trap-react';
++import React from 'react';
++import { Avatar, Box, Button, Text } from 'folds';
+ import { SequenceCard } from '../../../components/sequence-card';
+ import { SequenceCardStyle } from '../styles.css';
+ import { SettingTile } from '../../../components/setting-tile';
+ import { useMatrixClient } from '../../../hooks/useMatrixClient';
+-import { UserProfile, useUserProfile } from '../../../hooks/useUserProfile';
++import { useUserProfile } from '../../../hooks/useUserProfile';
+ import { getMxIdLocalPart, mxcUrlToHttp } from '../../../utils/matrix';
+-import { UserAvatar } from '../../../components/user-avatar';
+ import { useMediaAuthentication } from '../../../hooks/useMediaAuthentication';
++import { UserAvatar } from '../../../components/user-avatar';
+ import { nameInitials } from '../../../utils/common';
+-import { AsyncStatus, useAsyncCallback } from '../../../hooks/useAsyncCallback';
+-import { useFilePicker } from '../../../hooks/useFilePicker';
+-import { useObjectURL } from '../../../hooks/useObjectURL';
+-import { stopPropagation } from '../../../utils/keyboard';
+-import { ImageEditor } from '../../../components/image-editor';
+-import { ModalWide } from '../../../styles/Modal.css';
+-import { createUploadAtom, UploadSuccess } from '../../../state/upload';
+-import { CompactUploadCardRenderer } from '../../../components/upload-card';
+-import { useCapabilities } from '../../../hooks/useCapabilities';
+ 
+-type ProfileProps = {
+-  profile: UserProfile;
+-  userId: string;
+-};
+-function ProfileAvatar({ profile, userId }: ProfileProps) {
++export function Profile() {
+   const mx = useMatrixClient();
+   const useAuthentication = useMediaAuthentication();
+-  const capabilities = useCapabilities();
+-  const [alertRemove, setAlertRemove] = useState(false);
+-  const disableSetAvatar = capabilities['m.set_avatar_url']?.enabled === false;
+-
+-  const defaultDisplayName = profile.displayName ?? getMxIdLocalPart(userId) ?? userId;
++  const userId = mx.getUserId()!;
++  const profile = useUserProfile(userId);
++  const displayName = profile.displayName ?? getMxIdLocalPart(userId) ?? userId;
+   const avatarUrl = profile.avatarUrl
+     ? mxcUrlToHttp(mx, profile.avatarUrl, useAuthentication, 96, 96, 'crop') ?? undefined
+     : undefined;
+ 
+-  const [imageFile, setImageFile] = useState<File>();
+-  const imageFileURL = useObjectURL(imageFile);
+-  const uploadAtom = useMemo(() => {
+-    if (imageFile) return createUploadAtom(imageFile);
+-    return undefined;
+-  }, [imageFile]);
+-
+-  const pickFile = useFilePicker(setImageFile, false);
+-
+-  const handleRemoveUpload = useCallback(() => {
+-    setImageFile(undefined);
+-  }, []);
+-
+-  const handleUploaded = useCallback(
+-    (upload: UploadSuccess) => {
+-      const { mxc } = upload;
+-      mx.setAvatarUrl(mxc);
+-      handleRemoveUpload();
+-    },
+-    [mx, handleRemoveUpload]
+-  );
+-
+-  const handleRemoveAvatar = () => {
+-    mx.setAvatarUrl('');
+-    setAlertRemove(false);
+-  };
+-
+-  return (
+-    <SettingTile
+-      title={
+-        <Text as="span" size="L400">
+-          Avatar
+-        </Text>
+-      }
+-      after={
+-        <Avatar size="500" radii="300">
+-          <UserAvatar
+-            userId={userId}
+-            src={avatarUrl}
+-            renderFallback={() => <Text size="H4">{nameInitials(defaultDisplayName)}</Text>}
+-          />
+-        </Avatar>
+-      }
+-    >
+-      {uploadAtom ? (
+-        <Box gap="200" direction="Column">
+-          <CompactUploadCardRenderer
+-            uploadAtom={uploadAtom}
+-            onRemove={handleRemoveUpload}
+-            onComplete={handleUploaded}
+-          />
+-        </Box>
+-      ) : (
+-        <Box gap="200">
+-          <Button
+-            onClick={() => pickFile('image/*')}
+-            size="300"
+-            variant="Secondary"
+-            fill="Soft"
+-            outlined
+-            radii="300"
+-            disabled={disableSetAvatar}
+-          >
+-            <Text size="B300">Upload</Text>
+-          </Button>
+-          {avatarUrl && (
+-            <Button
+-              size="300"
+-              variant="Critical"
+-              fill="None"
+-              radii="300"
+-              disabled={disableSetAvatar}
+-              onClick={() => setAlertRemove(true)}
+-            >
+-              <Text size="B300">Remove</Text>
+-            </Button>
+-          )}
+-        </Box>
+-      )}
+-
+-      {imageFileURL && (
+-        <Overlay open={false} backdrop={<OverlayBackdrop />}>
+-          <OverlayCenter>
+-            <FocusTrap
+-              focusTrapOptions={{
+-                initialFocus: false,
+-                onDeactivate: handleRemoveUpload,
+-                clickOutsideDeactivates: true,
+-                escapeDeactivates: stopPropagation,
+-              }}
+-            >
+-              <Modal className={ModalWide} variant="Surface" size="500">
+-                <ImageEditor
+-                  name={imageFile?.name ?? 'Unnamed'}
+-                  url={imageFileURL}
+-                  requestClose={handleRemoveUpload}
+-                />
+-              </Modal>
+-            </FocusTrap>
+-          </OverlayCenter>
+-        </Overlay>
+-      )}
+-
+-      <Overlay open={alertRemove} backdrop={<OverlayBackdrop />}>
+-        <OverlayCenter>
+-          <FocusTrap
+-            focusTrapOptions={{
+-              initialFocus: false,
+-              onDeactivate: () => setAlertRemove(false),
+-              clickOutsideDeactivates: true,
+-              escapeDeactivates: stopPropagation,
+-            }}
+-          >
+-            <Dialog variant="Surface">
+-              <Header
+-                style={{
+-                  padding: `0 ${config.space.S200} 0 ${config.space.S400}`,
+-                  borderBottomWidth: config.borderWidth.B300,
+-                }}
+-                variant="Surface"
+-                size="500"
+-              >
+-                <Box grow="Yes">
+-                  <Text size="H4">Remove Avatar</Text>
+-                </Box>
+-                <IconButton size="300" onClick={() => setAlertRemove(false)} radii="300">
+-                  <Icon src={Icons.Cross} />
+-                </IconButton>
+-              </Header>
+-              <Box style={{ padding: config.space.S400 }} direction="Column" gap="400">
+-                <Box direction="Column" gap="200">
+-                  <Text priority="400">Are you sure you want to remove profile avatar?</Text>
+-                </Box>
+-                <Button variant="Critical" onClick={handleRemoveAvatar}>
+-                  <Text size="B400">Remove</Text>
+-                </Button>
+-              </Box>
+-            </Dialog>
+-          </FocusTrap>
+-        </OverlayCenter>
+-      </Overlay>
+-    </SettingTile>
+-  );
+-}
+-
+-function ProfileDisplayName({ profile, userId }: ProfileProps) {
+-  const mx = useMatrixClient();
+-  const capabilities = useCapabilities();
+-  const disableSetDisplayname = capabilities['m.set_displayname']?.enabled === false;
+-
+-  const defaultDisplayName = profile.displayName ?? getMxIdLocalPart(userId) ?? userId;
+-  const [displayName, setDisplayName] = useState<string>(defaultDisplayName);
+-
+-  const [changeState, changeDisplayName] = useAsyncCallback(
+-    useCallback((name: string) => mx.setDisplayName(name), [mx])
+-  );
+-  const changingDisplayName = changeState.status === AsyncStatus.Loading;
+-
+-  useEffect(() => {
+-    setDisplayName(defaultDisplayName);
+-  }, [defaultDisplayName]);
+-
+-  const handleChange: ChangeEventHandler<HTMLInputElement> = (evt) => {
+-    const name = evt.currentTarget.value;
+-    setDisplayName(name);
+-  };
+-
+-  const handleReset = () => {
+-    setDisplayName(defaultDisplayName);
+-  };
+-
+-  const handleSubmit: FormEventHandler<HTMLFormElement> = (evt) => {
+-    evt.preventDefault();
+-    if (changingDisplayName) return;
+-
+-    const target = evt.target as HTMLFormElement | undefined;
+-    const displayNameInput = target?.displayNameInput as HTMLInputElement | undefined;
+-    const name = displayNameInput?.value;
+-    if (!name) return;
+-
+-    changeDisplayName(name);
+-  };
+-
+-  const hasChanges = displayName !== defaultDisplayName;
+-  return (
+-    <SettingTile
+-      title={
+-        <Text as="span" size="L400">
+-          Display Name
+-        </Text>
+-      }
+-    >
+-      <Box direction="Column" grow="Yes" gap="100">
+-        <Box
+-          as="form"
+-          onSubmit={handleSubmit}
+-          gap="200"
+-          aria-disabled={changingDisplayName || disableSetDisplayname}
+-        >
+-          <Box grow="Yes" direction="Column">
+-            <Input
+-              required
+-              name="displayNameInput"
+-              value={displayName}
+-              onChange={handleChange}
+-              variant="Secondary"
+-              radii="300"
+-              style={{ paddingRight: config.space.S200 }}
+-              readOnly={changingDisplayName || disableSetDisplayname}
+-              after={
+-                hasChanges &&
+-                !changingDisplayName && (
+-                  <IconButton
+-                    type="reset"
+-                    onClick={handleReset}
+-                    size="300"
+-                    radii="300"
+-                    variant="Secondary"
+-                  >
+-                    <Icon src={Icons.Cross} size="100" />
+-                  </IconButton>
+-                )
+-              }
+-            />
+-          </Box>
+-          <Button
+-            size="400"
+-            variant={hasChanges ? 'Success' : 'Secondary'}
+-            fill={hasChanges ? 'Solid' : 'Soft'}
+-            outlined
+-            radii="300"
+-            disabled={!hasChanges || changingDisplayName}
+-            type="submit"
+-          >
+-            {changingDisplayName && <Spinner variant="Success" fill="Solid" size="300" />}
+-            <Text size="B400">Save</Text>
+-          </Button>
+-        </Box>
+-      </Box>
+-    </SettingTile>
+-  );
+-}
+-
+-export function Profile() {
+-  const mx = useMatrixClient();
+-  const userId = mx.getUserId()!;
+-  const profile = useUserProfile(userId);
+-
+   return (
+     <Box direction="Column" gap="100">
+-      <Text size="L400">Profile</Text>
++      <Text size="L400">Raye Account</Text>
+       <SequenceCard
+         className={SequenceCardStyle}
+         variant="SurfaceVariant"
+         direction="Column"
+         gap="400"
+       >
+-        <ProfileAvatar userId={userId} profile={profile} />
+-        <ProfileDisplayName userId={userId} profile={profile} />
++        <SettingTile
++          title={displayName}
++          description="Your display name and profile picture are synced automatically from your Raye Account."
++          before={
++            <Avatar size="400">
++              <UserAvatar
++                userId={userId}
++                src={avatarUrl}
++                alt={displayName}
++                renderFallback={() => <Text size="H4">{nameInitials(displayName)}</Text>}
++              />
++            </Avatar>
++          }
++          after={
++            <Button
++              as="a"
++              href="https://account.rayelinux.com"
++              rel="noreferrer noopener"
++              target="_blank"
++              variant="Primary"
++              fill="Soft"
++              size="300"
++              radii="300"
++            >
++              <Text size="B300">Manage Account</Text>
++            </Button>
++          }
++        />
+       </SequenceCard>
+     </Box>
+   );
+diff --git a/src/app/features/space-settings/SpaceSettings.tsx b/src/app/features/space-settings/SpaceSettings.tsx
+index b5fefc9..3ec0202 100644
+--- a/src/app/features/space-settings/SpaceSettings.tsx
++++ b/src/app/features/space-settings/SpaceSettings.tsx
+@@ -47,11 +47,6 @@ const useSpaceSettingsMenuItems = (): SpaceSettingsMenuItem[] =>
+         name: 'Emojis & Stickers',
+         icon: Icons.Smile,
+       },
+-      {
+-        page: SpaceSettingsPage.DeveloperToolsPage,
+-        name: 'Developer Tools',
+-        icon: Icons.Terminal,
+-      },
+     ],
+     []
+   );
+diff --git a/src/app/hooks/usePowerLevelTags.ts b/src/app/hooks/usePowerLevelTags.ts
+index 0a6cca5..dcdd126 100644
+--- a/src/app/hooks/usePowerLevelTags.ts
++++ b/src/app/hooks/usePowerLevelTags.ts
+@@ -46,29 +46,36 @@ export const getUsedPowers = (powerLevels: IPowerLevels): Set<number> => {
+ };
+ 
+ const DEFAULT_TAGS: PowerLevelTags = {
+-  9001: {
+-    name: 'Goku',
+-    color: '#ff6a00',
+-  },
+-  150: {
+-    name: 'Manager',
+-    color: '#ff6a7f',
++  100: {
++    name: 'Admin',
++    color: '#7b3cff',
+   },
+-  101: {
+-    name: 'Founder',
+-    color: '#0000ff',
++  95: {
++    name: 'Admin',
++    color: '#7b3cff',
+   },
+-  100: {
++  90: {
+     name: 'Admin',
+-    color: '#0088ff',
++    color: '#7b3cff',
++  },
++  75: {
++    name: 'Raye Team',
++    color: '#a87bff',
++  },
++  60: {
++    name: 'Bot',
++    color: '#8d55ff',
+   },
+   50: {
+     name: 'Moderator',
+-    color: '#1fd81f',
++    color: '#2ecc71',
++  },
++  25: {
++    name: 'Contributor',
++    color: '#38bdf8',
+   },
+   0: {
+-    name: 'Member',
+-    color: '#91cfdf',
++    name: 'Members',
+   },
+   [-1]: {
+     name: 'Muted',
+diff --git a/src/app/pages/auth/AuthFooter.tsx b/src/app/pages/auth/AuthFooter.tsx
+index b0b9431..9b2be6a 100644
+--- a/src/app/pages/auth/AuthFooter.tsx
++++ b/src/app/pages/auth/AuthFooter.tsx
+@@ -1,27 +1,11 @@
+ import React from 'react';
+ import { Box, Text } from 'folds';
+-import * as css from './styles.css';
+ 
+ export function AuthFooter() {
+   return (
+-    <Box className={css.AuthFooter} justifyContent="Center" gap="400" wrap="Wrap">
+-      <Text as="a" size="T300" href="https://cinny.in" target="_blank" rel="noreferrer">
+-        About
+-      </Text>
+-      <Text
+-        as="a"
+-        size="T300"
+-        href="https://github.com/ajbura/cinny/releases"
+-        target="_blank"
+-        rel="noreferrer"
+-      >
+-        v4.12.8
+-      </Text>
+-      <Text as="a" size="T300" href="https://twitter.com/cinnyapp" target="_blank" rel="noreferrer">
+-        Twitter
+-      </Text>
+-      <Text as="a" size="T300" href="https://matrix.org" target="_blank" rel="noreferrer">
+-        Powered by Matrix
++    <Box gap="400" justifyContent="Center" wrap="Wrap">
++      <Text as="a" size="T300" href="https://rayelinux.com" target="_blank" rel="noreferrer">
++        Raye Linux
+       </Text>
+     </Box>
+   );
+diff --git a/src/app/pages/auth/AuthLayout.tsx b/src/app/pages/auth/AuthLayout.tsx
+index 3943f42..ed9e756 100644
+--- a/src/app/pages/auth/AuthLayout.tsx
++++ b/src/app/pages/auth/AuthLayout.tsx
+@@ -20,7 +20,7 @@ import {
+ } from '../../hooks/useClientConfig';
+ import { AsyncStatus, useAsyncCallback } from '../../hooks/useAsyncCallback';
+ import { LOGIN_PATH, REGISTER_PATH, RESET_PASSWORD_PATH } from '../paths';
+-import CinnySVG from '../../../../public/res/svg/cinny.svg';
++import CinnySVG from '../../../../public/raye-logo.png';
+ import { ServerPicker } from './ServerPicker';
+ import { AutoDiscoveryAction, autoDiscovery } from '../../cs-api';
+ import { SpecVersionsLoader } from '../../components/SpecVersionsLoader';
+@@ -134,48 +134,48 @@ export function AuthLayout() {
+         <Box direction="Column" className={css.AuthCard}>
+           <Header className={css.AuthHeader} size="600" variant="Surface">
+             <Box grow="Yes" direction="Row" gap="300" alignItems="Center">
+-              <img className={css.AuthLogo} src={CinnySVG} alt="Cinny Logo" />
+-              <Text size="H3">Cinny</Text>
++              <img className={css.AuthLogo} src={CinnySVG} alt="Raye Community" />
++              <Text size="H3">Raye Community</Text>
+             </Box>
+           </Header>
+           <Box className={css.AuthCardContent} direction="Column">
+             <Box direction="Column" gap="100">
+               <Text as="label" size="L400" priority="300">
+-                Homeserver
++                Server
+               </Text>
+               <ServerPicker
+                 server={server}
+-                serverList={clientConfig.homeserverList ?? []}
+-                allowCustomServer={clientConfig.allowCustomHomeservers}
++                serverList={clientConfig.serverList ?? []}
++                allowCustomServer={clientConfig.allowCustomServers}
+                 onServerChange={selectServer}
+               />
+             </Box>
+             {discoveryState.status === AsyncStatus.Loading && (
+-              <AuthLayoutLoading message="Looking for homeserver..." />
++              <AuthLayoutLoading message="Looking for server..." />
+             )}
+             {discoveryState.status === AsyncStatus.Error && (
+-              <AuthLayoutError message="Failed to find homeserver." />
++              <AuthLayoutError message="Failed to find server." />
+             )}
+             {autoDiscoveryError?.action === AutoDiscoveryAction.FAIL_PROMPT && (
+               <AuthLayoutError
+-                message={`Failed to connect. Homeserver configuration found with ${autoDiscoveryError.host} appears unusable.`}
++                message={`Failed to connect. Server configuration found with ${autoDiscoveryError.host} appears unusable.`}
+               />
+             )}
+             {autoDiscoveryError?.action === AutoDiscoveryAction.FAIL_ERROR && (
+-              <AuthLayoutError message="Failed to connect. Homeserver configuration base_url appears invalid." />
++              <AuthLayoutError message="Failed to connect. Server configuration base_url appears invalid." />
+             )}
+             {discoveryState.status === AsyncStatus.Success && autoDiscoveryInfo && (
+               <AuthServerProvider value={discoveryState.data.serverName}>
+                 <AutoDiscoveryInfoProvider value={autoDiscoveryInfo}>
+                   <SpecVersionsLoader
+-                    baseUrl={autoDiscoveryInfo['m.homeserver'].base_url}
++                    baseUrl={autoDiscoveryInfo['m.server'].base_url}
+                     fallback={() => (
+                       <AuthLayoutLoading
+-                        message={`Connecting to ${autoDiscoveryInfo['m.homeserver'].base_url}`}
++                        message={`Connecting to ${autoDiscoveryInfo['m.server'].base_url}`}
+                       />
+                     )}
+                     error={() => (
+-                      <AuthLayoutError message="Failed to connect. Either homeserver is unavailable at this moment or does not exist." />
++                      <AuthLayoutError message="Failed to connect. Either server is unavailable at this moment or does not exist." />
+                     )}
+                   >
+                     {(specVersions) => (
 diff --git a/src/app/pages/client/ClientNonUIFeatures.tsx b/src/app/pages/client/ClientNonUIFeatures.tsx
-index ce952bf..f6b017c 100644
+index ce952bf..c51d063 100644
 --- a/src/app/pages/client/ClientNonUIFeatures.tsx
 +++ b/src/app/pages/client/ClientNonUIFeatures.tsx
-@@ -3,7 +3,7 @@ import React, { ReactNode, useCallback, useEffect, useRef } from 'react';
+@@ -3,9 +3,9 @@ import React, { ReactNode, useCallback, useEffect, useRef } from 'react';
  import { useNavigate } from 'react-router-dom';
  import { RoomEvent, RoomEventHandlerMap } from 'matrix-js-sdk';
  import { roomToUnreadAtom, unreadEqual, unreadInfoToUnread } from '../../state/room/roomToUnread';
 -import LogoSVG from '../../../../public/res/svg/cinny.svg';
+-import LogoUnreadSVG from '../../../../public/res/svg/cinny-unread.svg';
+-import LogoHighlightSVG from '../../../../public/res/svg/cinny-highlight.svg';
 +import LogoSVG from '../../../../public/raye-logo.png';
- import LogoUnreadSVG from '../../../../public/res/svg/cinny-unread.svg';
- import LogoHighlightSVG from '../../../../public/res/svg/cinny-highlight.svg';
++import LogoUnreadSVG from '../../../../public/raye-logo.png';
++import LogoHighlightSVG from '../../../../public/raye-logo.png';
  import NotificationSound from '../../../../public/sound/notification.ogg';
+ import InviteSound from '../../../../public/sound/invite.ogg';
+ import { notificationPermission, setFavicon } from '../../utils/dom';
 @@ -14,7 +14,7 @@ import { settingsAtom } from '../../state/settings';
  import { allInvitesAtom } from '../../state/room-list/inviteList';
  import { usePreviousValue } from '../../hooks/usePreviousValue';
@@ -87,7 +1189,7 @@ index ce952bf..f6b017c 100644
        }
  
 diff --git a/src/app/pages/client/SidebarNav.tsx b/src/app/pages/client/SidebarNav.tsx
-index a2e1b68..3bf67ad 100644
+index a2e1b68..da3e2b2 100644
 --- a/src/app/pages/client/SidebarNav.tsx
 +++ b/src/app/pages/client/SidebarNav.tsx
 @@ -14,6 +14,7 @@ import {
@@ -98,28 +1200,67 @@ index a2e1b68..3bf67ad 100644
    UnverifiedTab,
    SearchTab,
  } from './sidebar';
-@@ -46,6 +47,7 @@ export function SidebarNav() {
+@@ -27,15 +28,10 @@ export function SidebarNav() {
+       <SidebarContent
+         scrollable={
+           <Scroll ref={scrollRef} variant="Background" size="0">
+-            <SidebarStack>
+-              <HomeTab />
+-              <DirectTab />
+-            </SidebarStack>
+             <SpaceTabs scrollRef={scrollRef} />
+             <SidebarStackSeparator />
+             <SidebarStack>
+-              <ExploreTab />
+-              <CreateTab />
++              <DirectTab />
+             </SidebarStack>
+           </Scroll>
+         }
+@@ -44,8 +40,8 @@ export function SidebarNav() {
+             <SidebarStackSeparator />
+             <SidebarStack>
                <SearchTab />
-               <UnverifiedTab />
+-              <UnverifiedTab />
                <InboxTab />
 +              <StatusTab />
                <SettingsTab />
              </SidebarStack>
            </>
+diff --git a/src/app/pages/client/SpecVersions.tsx b/src/app/pages/client/SpecVersions.tsx
+index 84eecf7..a2922a6 100644
+--- a/src/app/pages/client/SpecVersions.tsx
++++ b/src/app/pages/client/SpecVersions.tsx
+@@ -22,7 +22,7 @@ export function SpecVersions({ baseUrl, children }: { baseUrl: string; children:
+             <Dialog>
+               <Box direction="Column" gap="400" style={{ padding: config.space.S400 }}>
+                 <Text>
+-                  Unable to connect to the homeserver. The homeserver or your internet connection may be down.
++                  Unable to connect to Raye Community. The server or your internet connection may be down.
+                 </Text>
+                 <Button variant="Critical" onClick={retry}>
+                   <Text as="span" size="B400">
 diff --git a/src/app/pages/client/WelcomePage.tsx b/src/app/pages/client/WelcomePage.tsx
-index 6a25392..3b489bd 100644
+index 6a25392..13dd68d 100644
 --- a/src/app/pages/client/WelcomePage.tsx
 +++ b/src/app/pages/client/WelcomePage.tsx
-@@ -1,7 +1,7 @@
+@@ -1,62 +1,27 @@
  import React from 'react';
- import { Box, Button, Icon, Icons, Text, config, toRem } from 'folds';
+-import { Box, Button, Icon, Icons, Text, config, toRem } from 'folds';
++import { Box, Text, toRem } from 'folds';
  import { Page, PageHero, PageHeroSection } from '../../components/page';
 -import CinnySVG from '../../../../public/res/svg/cinny.svg';
 +import RayeLogo from '../../../../public/raye-logo.png';
  
  export function WelcomePage() {
    return (
-@@ -14,11 +14,11 @@ export function WelcomePage() {
+     <Page>
+       <Box
+         grow="Yes"
+-        style={{ padding: config.space.S400, paddingBottom: config.space.S700 }}
+         alignItems="Center"
+         justifyContent="Center"
++        style={{ padding: toRem(24) }}
        >
          <PageHeroSection>
            <PageHero
@@ -128,12 +1269,89 @@ index 6a25392..3b489bd 100644
 +            icon={<img width="70" height="70" src={RayeLogo} alt="Raye Community" />}
 +            title="Raye Community"
              subTitle={
-               <span>
+-              <span>
 -                Yet another matrix client.{' '}
-+                Powered by Cinny.{' '}
-                 <a
-                   href="https://github.com/cinnyapp/cinny/releases"
-                   target="_blank"
+-                <a
+-                  href="https://github.com/cinnyapp/cinny/releases"
+-                  target="_blank"
+-                  rel="noreferrer noopener"
+-                >
+-                  v4.12.8
+-                </a>
+-              </span>
++              <Text size="T400" priority="300">
++                Select a channel from the sidebar to start chatting.
++              </Text>
+             }
+-          >
+-            <Box justifyContent="Center">
+-              <Box grow="Yes" style={{ maxWidth: toRem(300) }} direction="Column" gap="300">
+-                <Button
+-                  as="a"
+-                  href="https://github.com/cinnyapp/cinny"
+-                  target="_blank"
+-                  rel="noreferrer noopener"
+-                  before={<Icon size="200" src={Icons.Code} />}
+-                >
+-                  <Text as="span" size="B400" truncate>
+-                    Source Code
+-                  </Text>
+-                </Button>
+-                <Button
+-                  as="a"
+-                  href="https://cinny.in/#sponsor"
+-                  target="_blank"
+-                  rel="noreferrer noopener"
+-                  fill="Soft"
+-                  before={<Icon size="200" src={Icons.Heart} />}
+-                >
+-                  <Text as="span" size="B400" truncate>
+-                    Support
+-                  </Text>
+-                </Button>
+-              </Box>
+-            </Box>
+-          </PageHero>
++          />
+         </PageHeroSection>
+       </Box>
+     </Page>
+diff --git a/src/app/pages/client/direct/Direct.tsx b/src/app/pages/client/direct/Direct.tsx
+index 04edf10..e85effe 100644
+--- a/src/app/pages/client/direct/Direct.tsx
++++ b/src/app/pages/client/direct/Direct.tsx
+@@ -155,13 +155,7 @@ function DirectEmpty() {
+             You do not have any direct messages yet.
+           </Text>
+         }
+-        options={
+-          <Button variant="Secondary" size="300" onClick={() => navigate(getDirectCreatePath())}>
+-            <Text size="B300" truncate>
+-              Direct Message
+-            </Text>
+-          </Button>
+-        }
++        options={undefined}
+       />
+     </NavEmptyCenter>
+   );
+diff --git a/src/app/pages/client/home/Home.tsx b/src/app/pages/client/home/Home.tsx
+index d87db96..39385fb 100644
+--- a/src/app/pages/client/home/Home.tsx
++++ b/src/app/pages/client/home/Home.tsx
+@@ -171,11 +171,7 @@ function HomeEmpty() {
+         }
+         options={
+           <>
+-            <Button onClick={() => navigate(getHomeCreatePath())} variant="Secondary" size="300">
+-              <Text size="B300" truncate>
+-                Create Room
+-              </Text>
+-            </Button>
++            
+             <Button
+               onClick={() => navigate(getExplorePath())}
+               variant="Secondary"
 diff --git a/src/app/pages/client/sidebar/StatusTab.tsx b/src/app/pages/client/sidebar/StatusTab.tsx
 new file mode 100644
 index 0000000..62643a1
@@ -336,6 +1554,119 @@ index d44cfaa..c1b8147 100644
  export * from './UnverifiedTab';
  export * from './SearchTab';
 +export * from './StatusTab';
+diff --git a/src/app/pages/client/space/Space.tsx b/src/app/pages/client/space/Space.tsx
+index 2a7c619..d486597 100644
+--- a/src/app/pages/client/space/Space.tsx
++++ b/src/app/pages/client/space/Space.tsx
+@@ -162,84 +162,7 @@ const SpaceMenu = forwardRef<HTMLDivElement, SpaceMenuProps>(({ room, requestClo
+           </Text>
+         </MenuItem>
+       </Box>
+-      <Line variant="Surface" size="300" />
+-      <Box direction="Column" gap="100" style={{ padding: config.space.S100 }}>
+-        <MenuItem
+-          onClick={handleInvite}
+-          variant="Primary"
+-          fill="None"
+-          size="300"
+-          after={<Icon size="100" src={Icons.UserPlus} />}
+-          radii="300"
+-          aria-pressed={invitePrompt}
+-          disabled={!canInvite}
+-        >
+-          <Text style={{ flexGrow: 1 }} as="span" size="T300" truncate>
+-            Invite
+-          </Text>
+-        </MenuItem>
+-        <MenuItem
+-          onClick={handleCopyLink}
+-          size="300"
+-          after={<Icon size="100" src={Icons.Link} />}
+-          radii="300"
+-        >
+-          <Text style={{ flexGrow: 1 }} as="span" size="T300" truncate>
+-            Copy Link
+-          </Text>
+-        </MenuItem>
+-        <MenuItem
+-          onClick={handleRoomSettings}
+-          size="300"
+-          after={<Icon size="100" src={Icons.Setting} />}
+-          radii="300"
+-        >
+-          <Text style={{ flexGrow: 1 }} as="span" size="T300" truncate>
+-            Space Settings
+-          </Text>
+-        </MenuItem>
+-        {developerTools && (
+-          <MenuItem
+-            onClick={handleOpenTimeline}
+-            size="300"
+-            after={<Icon size="100" src={Icons.Terminal} />}
+-            radii="300"
+-          >
+-            <Text style={{ flexGrow: 1 }} as="span" size="T300" truncate>
+-              Event Timeline
+-            </Text>
+-          </MenuItem>
+-        )}
+-      </Box>
+-      <Line variant="Surface" size="300" />
+-      <Box direction="Column" gap="100" style={{ padding: config.space.S100 }}>
+-        <UseStateProvider initial={false}>
+-          {(promptLeave, setPromptLeave) => (
+-            <>
+-              <MenuItem
+-                onClick={() => setPromptLeave(true)}
+-                variant="Critical"
+-                fill="None"
+-                size="300"
+-                after={<Icon size="100" src={Icons.ArrowGoLeft} />}
+-                radii="300"
+-                aria-pressed={promptLeave}
+-              >
+-                <Text style={{ flexGrow: 1 }} as="span" size="T300" truncate>
+-                  Leave Space
+-                </Text>
+-              </MenuItem>
+-              {promptLeave && (
+-                <LeaveSpacePrompt
+-                  roomId={room.roomId}
+-                  onDone={requestClose}
+-                  onCancel={() => setPromptLeave(false)}
+-                />
+-              )}
+-            </>
+-          )}
+-        </UseStateProvider>
+-      </Box>
++
+     </Menu>
+   );
+ });
+@@ -451,22 +374,6 @@ export function Space() {
+             />
+           )}
+           <NavCategory>
+-            <NavItem variant="Background" radii="400" aria-selected={lobbySelected}>
+-              <NavLink to={getSpaceLobbyPath(getCanonicalAliasOrRoomId(mx, space.roomId))}>
+-                <NavItemContent>
+-                  <Box as="span" grow="Yes" alignItems="Center" gap="200">
+-                    <Avatar size="200" radii="400">
+-                      <Icon src={Icons.Flag} size="100" filled={lobbySelected} />
+-                    </Avatar>
+-                    <Box as="span" grow="Yes">
+-                      <Text as="span" size="Inherit" truncate>
+-                        Lobby
+-                      </Text>
+-                    </Box>
+-                  </Box>
+-                </NavItemContent>
+-              </NavLink>
+-            </NavItem>
+             <NavItem variant="Background" radii="400" aria-selected={searchSelected}>
+               <NavLink to={getSpaceSearchPath(getCanonicalAliasOrRoomId(mx, space.roomId))}>
+                 <NavItemContent>
 diff --git a/src/client/initMatrix.ts b/src/client/initMatrix.ts
 index 498d4f7..7c401ee 100644
 --- a/src/client/initMatrix.ts

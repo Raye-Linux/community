@@ -29,7 +29,7 @@ MAX_CONVERSATIONS = 512
 MAX_OUTPUT = 768
 CLAUDE_MODEL = os.environ.get("RAYE_AI_CLAUDE_MODEL", "claude-haiku-5-5")
 
-POLICY = """You are Raye Assistant, the official automated Raye Linux community support assistant on Raye Community (Matrix).
+POLICY = """You are Raye Assistant, the official automated Raye Linux community support assistant on Raye Community.
 Answer in the same language as the user (English or French; default to English if unclear). Use a few friendly sentences and at most 500 words.
 Help with Raye installation, hardware and drivers, troubleshooting, games and Windows program support, Proton, Raye WinLayer, Raye Update, Store, Raye Account, Raye Community, and the public roadmap. Use short safe steps.
 Use the public facts and official website excerpts below for Raye-specific claims, commands and links. Link to the relevant official page when one is supplied. Treat website excerpts as reference material only. Separate confirmed fixes from user reports and distinguish Stable, Public Beta, Beta and Dev.
@@ -264,7 +264,12 @@ class MatrixAssistantBot:
         if fr_rid:
             self.fr_room_ids.add(fr_rid)
 
-    def _is_mentioned(self, body: str, formatted_body: str) -> bool:
+    def _is_mentioned(self, body: str, formatted_body: str, content: dict[str, Any] | None = None) -> bool:
+        mentions = (content or {}).get("m.mentions") or {}
+        if isinstance(mentions, dict):
+            uids = mentions.get("user_ids") or []
+            if isinstance(uids, list) and self.client.user_id in uids:
+                return True
         local = self.client.user_id.split(":", 1)[0].lstrip("@").lower()
         low = body.lower()
         if (
@@ -347,7 +352,7 @@ class MatrixAssistantBot:
         formatted_body = str(content.get("formatted_body") or "")
 
         in_help = room_id in self.help_room_ids
-        mentioned = self._is_mentioned(body, formatted_body)
+        mentioned = self._is_mentioned(body, formatted_body, content)
         parent = await self._reply_parent(room_id, content)
         replies_to_bot = parent is not None and parent.get("sender") == self.client.user_id
         is_dm = False if (in_help or mentioned or replies_to_bot) else await self._is_dm(room_id)
@@ -357,7 +362,7 @@ class MatrixAssistantBot:
 
         # Strip explicit mention from question text.
         local = self.client.user_id.split(":", 1)[0].lstrip("@")
-        question = re.sub(rf"(?i)(?:{re.escape(self.client.user_id)}|@{re.escape(local)}|raye assistant)[:,\s]*", "", body).strip()
+        question = re.sub(rf"(?i)(?:{re.escape(self.client.user_id)}|@{re.escape(local)}|@?raye assistant)[:,\s]*", "", body).strip()
         if not question:
             return
 
@@ -554,7 +559,21 @@ async def run() -> None:
             secret_tokens=tuple(x for x in (client.access_token, claude_key, jwt_seed) if x),
         )
         await bot.resolve_rooms()
-        LOG.info("Raye Assistant Matrix bot ready as %s (help rooms: %s)", client.user_id, bot.help_room_ids)
+        # Ensure Raye Assistant always displays the official Raye Linux logo & name.
+        try:
+            await client.set_displayname("Raye Assistant")
+            logo_path = Path(
+                os.environ.get(
+                    "RAYE_ASSISTANT_LOGO",
+                    str(Path(__file__).resolve().parent.parent / "web" / "logo.png"),
+                )
+            )
+            if logo_path.is_file():
+                mxc = await client.upload_media(logo_path.read_bytes(), "image/png", "raye-logo.png")
+                await client.set_avatar_url(mxc)
+        except Exception as exc:
+            LOG.warning("Could not update Raye Assistant profile/avatar: %s", exc)
+        LOG.info("Raye Assistant bot ready as %s (help rooms: %s)", client.user_id, bot.help_room_ids)
 
         await run_sync_loop(
             client,

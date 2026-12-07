@@ -53,6 +53,7 @@ pub enum Role {
     Member,
     Moderator,
     Staff,
+    Admin,
 }
 
 impl Role {
@@ -61,6 +62,7 @@ impl Role {
             "member" => Some(Role::Member),
             "moderator" => Some(Role::Moderator),
             "staff" => Some(Role::Staff),
+            "admin" => Some(Role::Admin),
             _ => None,
         }
     }
@@ -69,6 +71,7 @@ impl Role {
             Role::Member => "member",
             Role::Moderator => "moderator",
             Role::Staff => "staff",
+            Role::Admin => "admin",
         }
     }
 }

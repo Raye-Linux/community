@@ -15,8 +15,8 @@ const L = {
   btn: FR ? "Se connecter avec Raye" : "Sign in with Raye",
   signingIn: FR ? "Connexion à Raye Community…" : "Signing in to Raye Community…",
   syncingProfile: FR ? "Synchronisation de votre profil Raye…" : "Syncing your Raye profile…",
-  joiningRooms: FR ? "Ouverture des salons…" : "Joining community rooms…",
-  unavailable: FR ? "La connexion Matrix est indisponible." : "Matrix sign-in is unavailable.",
+  joiningRooms: FR ? "Ouverture des salons…" : "Joining community channels…",
+  unavailable: FR ? "La connexion à Raye Community est indisponible." : "Raye Community sign-in is unavailable.",
   failed: FR ? "Impossible de se connecter à Raye Community. Veuillez réessayer." : "Could not sign in to Raye Community. Please try again.",
   banned: FR ? "Votre compte est suspendu sur Raye Community." : "Your account is currently suspended from Raye Community.",
 };
@@ -64,48 +64,24 @@ button.onclick = () => {
   location.assign("/auth/start");
 };
 
-async function syncAvatar(session, grant, profileBase) {
+async function syncProfileFromRayeAccount(session, account, grant) {
   const key = "raye_matrix_avatar_etag:" + session.user_id;
-  const previous = localStorage.getItem(key);
-  if (!grant.avatar_etag) {
-    if (previous) {
-      try {
-        await json(profileBase + "/avatar_url", "PUT", { avatar_url: "" }, {
-          Authorization: "Bearer " + session.access_token,
-        });
-        if (typeof localStorage.removeItem === "function") localStorage.removeItem(key);
-      } catch { /* non-fatal */ }
+  const previous = localStorage.getItem(key) || null;
+  try {
+    const res = await json("/api/matrix/sync-profile", "POST", {
+      matrix_token: session.access_token,
+      previous_avatar_etag: previous,
+    }, {
+      "x-raye-csrf": account.csrf,
+    });
+    if (res && res.avatar_etag) {
+      localStorage.setItem(key, res.avatar_etag);
+    } else if (res && !res.avatar_etag && typeof localStorage.removeItem === "function") {
+      localStorage.removeItem(key);
     }
     return;
-  }
-  if (previous === grant.avatar_etag || !grant.avatar_url || !grant.avatar_token) {
-    return;
-  }
-  try {
-    const imgRes = await fetch(grant.avatar_url, {
-      headers: { Authorization: "Bearer " + grant.avatar_token },
-      cache: "no-store",
-    });
-    if (!imgRes.ok) return;
-    const blob = await imgRes.blob();
-    const uploadRes = await fetch("/_matrix/media/v3/upload?filename=avatar.png", {
-      method: "POST",
-      headers: {
-        Authorization: "Bearer " + session.access_token,
-        "Content-Type": blob.type || "image/png",
-      },
-      body: blob,
-      cache: "no-store",
-    });
-    if (!uploadRes.ok) return;
-    const uploaded = await uploadRes.json();
-    if (!uploaded || !uploaded.content_uri) return;
-    await json(profileBase + "/avatar_url", "PUT", { avatar_url: uploaded.content_uri }, {
-      Authorization: "Bearer " + session.access_token,
-    });
-    localStorage.setItem(key, grant.avatar_etag);
   } catch {
-    // Non-fatal: keep sign-in working even if avatar upload fails temporarily.
+    // Non-fatal: keep sign-in working if profile sync fails temporarily.
   }
 }
 
@@ -134,17 +110,7 @@ async function completeSignIn() {
         : "Raye Community Web",
     });
     statusLine.textContent = L.syncingProfile;
-    const profile = "/_matrix/client/v3/profile/" + encodeURIComponent(session.user_id);
-    try {
-      await json(profile + "/displayname", "PUT", { displayname: grant.display_name }, {
-        Authorization: "Bearer " + session.access_token,
-      });
-    } catch {
-      statusLine.textContent = "Signed in. Your Matrix display name could not be updated.";
-      await new Promise(resolve => setTimeout(resolve, 1200));
-    }
-
-    await syncAvatar(session, grant, profile);
+    await syncProfileFromRayeAccount(session, account, grant);
 
     if (grant.first_sign_in && Array.isArray(grant.rooms) && grant.rooms.length) {
       statusLine.textContent = L.joiningRooms;
@@ -187,7 +153,10 @@ async function completeSignIn() {
     localStorage.setItem("cinny_hs_base_url", homeserver);
     store.removeItem("raye_community_signed_out");
     store.removeItem("raye_matrix_silent_tried");
-    location.replace("/cinny/#/home/");
+    const domain = session.user_id.slice(session.user_id.indexOf(":") + 1);
+    const spaceAlias = encodeURIComponent("#raye-linux:" + domain);
+    const generalAlias = encodeURIComponent("#general:" + domain);
+    location.replace("/cinny/#/" + spaceAlias + "/" + generalAlias);
   } catch (error) {
     statusLine.textContent = error.message === "404" ? L.unavailable : L.failed;
     button.disabled = false;

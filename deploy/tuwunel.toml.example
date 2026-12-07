@@ -18,6 +18,11 @@ enable = false
 displayname_suffix = ""
 grant_admin_to_first_user = false
 
+[global.rooms]
+# Only server admins (provisioning & support ticket bot) may create rooms or aliases.
+allow_creation = false
+allow_alias_creation = false
+
 [global.presence]
 allow_local = true
 allow_incoming = false

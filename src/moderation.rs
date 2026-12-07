@@ -115,10 +115,10 @@ pub async fn ban(State(app): State<Shared>, Member(v): Member, Path(id): Path<Uu
     target(&app, &v, id).await?;
     let reason = text::reason(&b.reason).ok_or(Error::Bad("reason_too_long"))?;
     let until = match b.minutes {
-        Some(m) if m >= 1 && (v.role == Role::Staff || m <= MOD_BAN_MAX_MINUTES) && m <= 100 * 365 * 24 * 60 => {
+        Some(m) if m >= 1 && (v.role >= Role::Staff || m <= MOD_BAN_MAX_MINUTES) && m <= 100 * 365 * 24 * 60 => {
             OffsetDateTime::now_utc() + Duration::minutes(m)
         }
-        None if v.role == Role::Staff => time::macros::datetime!(9999-12-31 0:00 UTC),
+        None if v.role >= Role::Staff => time::macros::datetime!(9999-12-31 0:00 UTC),
         None => return Err(Error::Forbidden),
         Some(_) => return Err(Error::Bad("bad_duration")),
     };

@@ -17,6 +17,14 @@ pub struct Config {
     /// The public half of the key the account server signs tickets with.
     pub ticket_key: VerifyingKey,
     pub matrix_key: Option<SigningKey>,
+    /// Internal Matrix homeserver URL (loopback) for server-side Raye Account profile sync.
+    pub matrix_homeserver: String,
+    /// Matrix server_name domain for user ID verification.
+    pub matrix_domain: String,
+    /// Optional Matrix admin token for instant server-side role & private room sync on login.
+    pub matrix_admin_token: Option<String>,
+    /// Path to tools/matrix-rooms.py for instant single-user role sync.
+    pub matrix_rooms_script: Option<String>,
     /// Behind nginx, the client address is X-Real-IP. Off by default:
     /// trusting the header without a proxy lets anyone pick an address.
     pub trust_proxy: bool,
@@ -83,6 +91,14 @@ impl Config {
             trust_proxy: matches!(var("RAYE_COMMUNITY_TRUST_PROXY").as_deref(), Some("1" | "true" | "yes")),
             staff,
             matrix_key,
+            matrix_homeserver: var("RAYE_COMMUNITY_MATRIX_HOMESERVER")
+                .unwrap_or_else(|| "http://127.0.0.1:8008".into())
+                .trim_end_matches('/')
+                .to_owned(),
+            matrix_domain: var("RAYE_COMMUNITY_MATRIX_DOMAIN")
+                .unwrap_or_else(|| "rayelinux.com".into()),
+            matrix_admin_token: var("RAYE_MATRIX_ADMIN_TOKEN"),
+            matrix_rooms_script: var("RAYE_MATRIX_ROOMS_SCRIPT"),
         })
     }
 }

@@ -69,20 +69,35 @@ CATEGORIES = (
         ("beta-testers", "beta-testers", "Accepted beta testers: beta builds and feedback.", "private", 0, "beta"),
         ("beta-dev", "beta-dev", "Dev channel testers: the newest, roughest builds.", "private", 0, "beta-dev"),
     )),
-    ("team-space", "Team", "private", "mod", (
-        ("team", "team", "Raye Team only.", "private", 0, "staff"),
-        ("team-chat", "team-chat", "Staff only: Raye Team and Moderators.", "private", 0, "mod"),
-        ("moderation", "moderation", "Moderation discussions and reports.", "private", 0, "mod"),
-        ("bug-review", "bug-review", "Bug reports from rayelinux.com waiting for review. Not public.", "private", 0, "dev-mod"),
-        ("team-commands", "team-commands", "Staff only: bot commands (!warn, !mute, !ban, !tickets, !sync-roles).", "private", 0, "mod"),
-    )),
+    ("tickets-space", "Tickets", "private", "mod", ()),
     ("logs-space", "Logs", "private", "mod", (
         ("server-logs", "server-logs", "Members, roles, rooms and moderation audit logs.", "private", 75, "mod"),
         ("bot-actions", "bot-actions", "What the staff bot did, and who asked.", "private", 75, "mod"),
         ("ticket-logs", "ticket-logs", "Support ticket openings, closings and transcripts.", "private", 75, "mod"),
     )),
-    ("tickets-space", "Tickets", "private", "mod", ()),
+    ("team-space", "Team", "private", "team", (
+        ("team", "team", "Raye Team & Contributors.", "private", 0, "team"),
+        ("moderation", "moderation", "Moderation discussions and reports.", "private", 0, "mod"),
+        ("team-chat", "team-chat", "Staff & Contributors chat.", "private", 0, "team"),
+        ("bug-review", "bug-review", "Bug reports from rayelinux.com waiting for review. Not public.", "private", 0, "dev-mod"),
+        ("team-commands", "team-commands", "Staff only: bot commands (!warn, !mute, !ban, !tickets, !sync-roles).", "private", 0, "mod"),
+    )),
 )
+
+# Role labels & colors shown in the Raye Community member list and messages.
+POWER_LEVEL_TAGS = {
+    "100": {"name": "Admin", "color": "#7b3cff"},
+    "95": {"name": "Bot", "color": "#8d55ff"},
+    "90": {"name": "Admin", "color": "#7b3cff"},
+    "75": {"name": "Raye Team", "color": "#a87bff"},
+    "60": {"name": "Bot", "color": "#8d55ff"},
+    "50": {"name": "Moderator", "color": "#2ecc71"},
+    "25": {"name": "Contributor", "color": "#38bdf8"},
+    "0": {"name": "Members"},
+    "-1": {"name": "Muted", "color": "#888888"},
+}
+
+DEFAULT_LOGO = Path(__file__).resolve().parent.parent / "web" / "logo.png"
 
 PUBLIC_SUBSPACES = tuple(cat[0] for cat in CATEGORIES if cat[2] == "public")
 
@@ -157,7 +172,7 @@ def power_level_for(role, badges, banned=False, muted=False):
         return 75
     if role == "moderator" or "moderator" in badge_set:
         return 50
-    if badge_set & {"developer", "translator", "designer"}:
+    if badge_set & {"developer", "translator", "designer", "contributor"}:
         return 25
     return 0
 
@@ -171,10 +186,13 @@ def has_private_access(group, role, badges, banned=False):
     is_staff = is_admin or role == "staff" or "raye-team" in badge_set
     is_mod = is_staff or role == "moderator" or "moderator" in badge_set
     is_dev = is_staff or "developer" in badge_set
+    is_contributor = is_mod or bool(badge_set & {"developer", "translator", "designer", "contributor"})
     if group == "staff":
         return is_staff
     if group == "mod":
         return is_mod
+    if group == "team":
+        return is_contributor
     if group == "dev-mod":
         return is_mod or is_dev
     if group == "beta":
@@ -228,6 +246,16 @@ class Matrix:
         full = urllib.parse.quote(f"#{alias}:{self.domain}", safe="")
         result = self.call("GET", "/directory/room/" + full, missing=True)
         return None if result is None else result["room_id"]
+
+    def upload_media(self, data, content_type="image/png", filename="logo.png"):
+        media_base = self.base.replace("/_matrix/client/v3", "/_matrix/media/v3")
+        url = media_base + "/upload?filename=" + urllib.parse.quote(filename, safe="")
+        request = urllib.request.Request(url, data, {
+            "Authorization": "Bearer " + self.token,
+            "Content-Type": content_type,
+        }, method="POST")
+        with self.client.open(request, timeout=20) as response:
+            return json.load(response)["content_uri"]
 
     def state(self, room, event, key="", data=None, missing=False):
         path = "/rooms/" + urllib.parse.quote(room, safe="") + "/state/" + event
@@ -314,9 +342,16 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def provision(matrix, *, bots=()):
+def provision(matrix, *, bots=(), logo_path=None):
     space = matrix.ensure("raye-linux", "Raye Linux", space=True,
-                          topic="Official Raye Linux community on Matrix.")
+                          topic="Official Raye Linux community.")
+    logo_file = Path(logo_path) if logo_path else DEFAULT_LOGO
+    if logo_file.is_file():
+        try:
+            mxc = matrix.upload_media(logo_file.read_bytes(), "image/png", "raye-logo.png")
+            matrix.state(space, "m.room.avatar", data={"url": mxc})
+        except Exception:
+            pass
     all_rooms = [space]
     for cat_idx, (cat_alias, cat_name, cat_vis, _cat_access, rooms) in enumerate(CATEGORIES):
         subspace = matrix.ensure(cat_alias, cat_name, space=True, visibility=cat_vis)
@@ -335,22 +370,27 @@ def provision(matrix, *, bots=()):
                 "order": f"{room_idx:02d}",
                 "suggested": vis == "public",
             })
-            # Also attach public rooms directly to root space for clients that flatten spaces
-            # or when navigating directly to #raye-linux.
-            if vis == "public":
-                matrix.state(space, "m.space.child", room, {
-                    "via": [matrix.domain],
-                    "order": f"{cat_idx:02d}-{room_idx:02d}",
-                    "suggested": True,
-                })
+            # Keep rooms ONLY inside their Discord category sub-space (never flattened
+            # directly under the root space, which would duplicate them under "ROOMS").
+            existing = matrix.state(space, "m.space.child", room, missing=True)
+            if existing:
+                matrix.state(space, "m.space.child", room, {})
 
-    # Invite configured bots and grant them needed power levels.
+    # Apply Raye role labels (Admin, Raye Team, Bot, Moderator, Contributor, Members)
+    # and invite configured bots with their dedicated power levels.
+    for room in all_rooms:
+        try:
+            matrix.state(room, "in.cinny.room.power_level_tags", data=POWER_LEVEL_TAGS)
+        except RuntimeError:
+            pass
     for bot_mxid, bot_pl in bots:
         for room in all_rooms:
             matrix.invite(room, bot_mxid)
             levels = matrix.state(room, "m.room.power_levels")
             users = dict(levels.get("users", {}))
-            if users.get(bot_mxid) != bot_pl:
+            current_pl = users.get(bot_mxid, 0)
+            # Matrix forbids demoting another user who already has equal/higher PL (100).
+            if current_pl != bot_pl and (current_pl < 100 or bot_pl >= 100):
                 users[bot_mxid] = bot_pl
                 levels["users"] = users
                 matrix.state(room, "m.room.power_levels", data=levels)
@@ -410,7 +450,7 @@ def sync_lock():
                 session.wait()
 
 
-def sync(matrix, lock_session):
+def sync(matrix, lock_session, only_localpart=None):
     # Use a read-only database role via libpq settings or an explicit URL.
     rows = subprocess.check_output([*psql_args(), "-c", """
         SELECT coalesce(json_agg(json_build_object(
@@ -423,6 +463,8 @@ def sync(matrix, lock_session):
         FROM matrix_users u LEFT JOIN members m ON m.account_id = u.account_id
     """], text=True)
     records = json.loads(rows)
+    if only_localpart:
+        records = [r for r in records if r["localpart"] == only_localpart]
     desired_pl = {}
     member_meta = {}
     for rec in records:
@@ -454,24 +496,29 @@ def sync(matrix, lock_session):
         room_path = "/rooms/" + urllib.parse.quote(room, safe="")
         members = matrix.call("GET", room_path + "/joined_members")["joined"]
 
-        # Remove old grants even when the account has left the room; update power levels.
+        # Reconcile bans, private room invites/kicks, and staff/role power levels.
+        # Setting power levels proactively (even before join completes) ensures staff
+        # have their role & color tag immediately on first sign-in.
         for user, level in desired_pl.items():
             if user == matrix.owner:
                 raise RuntimeError("The provisioning account overlaps a Raye account")
             rec = member_meta[user]
-            if rec["banned"] and user in members:
-                matrix.ban(room, user)
+            if rec["banned"]:
+                if user in members:
+                    matrix.ban(room, user)
                 users.pop(user, None)
                 continue
+            allowed = True
             if vis == "private" and access_group:
                 allowed = has_private_access(access_group, rec["role"], rec["badges"], banned=rec["banned"])
                 if allowed and user not in members:
                     matrix.invite(room, user)
-                elif not allowed and user in members:
-                    matrix.kick(room, user, reason="Role or badge updated")
+                elif not allowed:
+                    if user in members:
+                        matrix.kick(room, user, reason="Role or badge updated")
                     users.pop(user, None)
                     continue
-            if level != 0 and user in members:
+            if level != 0 and allowed:
                 users[user] = level
             else:
                 users.pop(user, None)
@@ -487,16 +534,18 @@ def main():
     parser.add_argument("command", choices=["provision", "sync", "seed"])
     parser.add_argument("--homeserver", required=True)
     parser.add_argument("--domain", default="rayelinux.com")
+    parser.add_argument("--user", default=None, help="Optional single Matrix localpart to sync immediately")
     parser.add_argument("--staff-bot", default=None, help="Matrix user ID for Staff/Tickets bot (granted PL 95)")
-    parser.add_argument("--assistant-bot", default=None, help="Matrix user ID for Raye Assistant bot (granted PL 75)")
+    parser.add_argument("--assistant-bot", default=None, help="Matrix user ID for Raye Assistant bot (granted PL 60 / Bot role)")
     parser.add_argument("--roadmap-json", default=None, help="Path to website/tools/roadmap.json for seeding #roadmap")
+    parser.add_argument("--logo", default=None, help="Path to Raye Linux logo PNG for the root space avatar")
     args = parser.parse_args()
     try:
         lock = sync_lock() if args.command == "sync" else contextlib.nullcontext()
         with lock as session:
             matrix = Matrix(args.homeserver, args.domain, os.environ["RAYE_MATRIX_ADMIN_TOKEN"])
             if args.command == "sync":
-                sync(matrix, session)
+                sync(matrix, session, only_localpart=args.user)
             elif args.command == "seed":
                 seed(matrix, roadmap_path=args.roadmap_json)
             else:
@@ -504,8 +553,8 @@ def main():
                 if args.staff_bot:
                     bots.append((args.staff_bot, 95))
                 if args.assistant_bot:
-                    bots.append((args.assistant_bot, 75))
-                provision(matrix, bots=bots)
+                    bots.append((args.assistant_bot, 60))
+                provision(matrix, bots=bots, logo_path=args.logo)
     except RuntimeError as error:
         parser.exit(1, f"{error}\n")
 

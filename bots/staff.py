@@ -958,6 +958,10 @@ async def run() -> None:
 
         try:
             await client.set_displayname("Raye Staff")
+            logo_path = Path(__file__).resolve().parent.parent / "web" / "logo.png"
+            if logo_path.is_file():
+                mxc = await client.upload_media(logo_path.read_bytes(), "image/png", "raye-logo.png")
+                await client.set_avatar_url(mxc)
             await client.set_presence("online", "Tickets (!ticket) & Staff Tools (!help)")
         except Exception as exc:
             LOG.warning("Could not set staff bot profile/presence: %s", exc)
@@ -973,12 +977,30 @@ async def run() -> None:
         LOG.info("Raye Staff Matrix bot ready as %s", client.user_id)
 
         async def timer_worker() -> None:
+            role_sync_ticks = 0
             while True:
                 await asyncio.sleep(30)
                 try:
                     await bot.process_due_timers()
                 except Exception as exc:
                     LOG.warning("Timed moderation worker error: %s", exc)
+                role_sync_ticks += 1
+                if role_sync_ticks >= 4 and rooms_script.exists() and admin_token:
+                    role_sync_ticks = 0
+                    try:
+                        await asyncio.to_thread(
+                            subprocess.run,
+                            [
+                                "python3", "-E", "-s", "-B", str(rooms_script),
+                                "sync", "--homeserver", homeserver, "--domain", domain,
+                            ],
+                            env={**os.environ, "RAYE_MATRIX_ADMIN_TOKEN": admin_token},
+                            capture_output=True,
+                            timeout=45,
+                            check=False,
+                        )
+                    except Exception as exc:
+                        LOG.warning("Periodic automatic staff role sync error: %s", exc)
 
         timer_task = asyncio.create_task(timer_worker())
         try:

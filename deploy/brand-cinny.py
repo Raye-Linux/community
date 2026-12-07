@@ -22,6 +22,8 @@ config.write_text(json.dumps({
 
 index = dist / "index.html"
 html = re.sub(r'(<title>|content=")Cinny(?=</title>|")', r'\1Raye Community', index.read_text())
+html = re.sub(r'Yet another matrix client\.?', 'The official community for Raye Linux.', html, flags=re.I)
+html = re.sub(r'https://cinny\.in(?:/assets/favicon-48x48\.png)?', 'https://community.rayelinux.com/cinny/raye-logo.png', html)
 html = re.sub(r'<link\b[^>]*\brel="(?:shortcut icon|apple-touch-icon)"[^>]*>', '', html)
 html = html.replace("</head>", """<link rel="icon" href="/cinny/raye-logo.png">
     <script src="/cinny/matrix-entry.js"></script>
@@ -31,8 +33,10 @@ index.write_text(html)
 manifest = dist / "manifest.json"
 if manifest.exists():
     settings = json.loads(manifest.read_text())
-    settings.update(name="Raye Community", short_name="Raye Community", start_url="/cinny/",
-                    scope="/cinny/", theme_color="#121116", background_color="#121116",
+    settings.update(name="Raye Community", short_name="Raye Community",
+                    description="The official community for Raye Linux.",
+                    start_url="/cinny/", scope="/cinny/",
+                    theme_color="#121116", background_color="#121116",
                     icons=[{"src": "/cinny/raye-logo.png", "sizes": "any", "type": "image/png"}])
     manifest.write_text(json.dumps(settings, indent=2) + "\n")
 
@@ -47,3 +51,7 @@ for asset in (dist / "assets").glob("*.css"):
     css = re.sub(r"#[0-9a-fA-F]{6}(?![\da-fA-F])",
                  lambda match: palette.get(match[0].lower(), match[0]), css)
     asset.write_text(css)
+
+# Strip sourcemaps so upstream filenames and dependencies are not exposed in DevTools.
+for smap in dist.rglob("*.map"):
+    smap.unlink()

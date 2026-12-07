@@ -68,6 +68,10 @@ async fn build(staff: Vec<Uuid>, matrix_key: Option<SigningKey>) -> Option<App> 
         ticket_key: key().verifying_key(),
         trust_proxy: false,
         matrix_key,
+        matrix_homeserver: "http://127.0.0.1:8008".into(),
+        matrix_domain: "rayelinux.com".into(),
+        matrix_admin_token: None,
+        matrix_rooms_script: None,
         staff,
     };
     let state = AppState::new(pool.clone(), config);

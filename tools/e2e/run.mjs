@@ -464,6 +464,11 @@ for (const s of scenarios) {
   else if (name === 'dm') r = await dm();
   else if (name === 'crud') r = await crud();
   else if (name === 'shots') r = await shots(arg);
+  else if (name === 'hold') {
+    // Keeps the bench up for interactive checks against context.json until killed.
+    log('holding the bench, context in', `${ctx.out}/context.json`);
+    await new Promise(() => setInterval(() => undefined, 60000));
+  }
   results[s] = r;
   save();
 }

@@ -583,8 +583,13 @@ def sync(matrix, lock_session, only_localpart=None):
                     users.pop(user, None)
                     continue
             if level != 0 and allowed:
+                # Matrix forbids demoting another user who already has PL 100.
+                if users.get(user, 0) >= 100 and level < 100:
+                    continue
                 users[user] = level
             else:
+                if users.get(user, 0) >= 100:
+                    continue
                 users.pop(user, None)
         if users != levels["users"]:
             if lock_session.poll() is not None:
@@ -615,7 +620,7 @@ def main():
             else:
                 bots = []
                 if args.staff_bot:
-                    bots.append((args.staff_bot, 95))
+                    bots.append((args.staff_bot, 60))
                 if args.assistant_bot:
                     bots.append((args.assistant_bot, 60))
                 provision(matrix, bots=bots, logo_path=args.logo)

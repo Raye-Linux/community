@@ -1427,7 +1427,7 @@ index b5fefc9..3ec0202 100644
      []
    );
 diff --git a/src/app/hooks/usePowerLevelTags.ts b/src/app/hooks/usePowerLevelTags.ts
-index 0a6cca5..9e07b9e 100644
+index 0a6cca5..30e7331 100644
 --- a/src/app/hooks/usePowerLevelTags.ts
 +++ b/src/app/hooks/usePowerLevelTags.ts
 @@ -46,29 +46,44 @@ export const getUsedPowers = (powerLevels: IPowerLevels): Set<number> => {
@@ -1492,7 +1492,27 @@ index 0a6cca5..9e07b9e 100644
    },
    [-1]: {
      name: 'Muted',
-@@ -107,6 +122,8 @@ export const usePowerLevelTags = (room: Room, powerLevels: IPowerLevels): PowerL
+@@ -94,9 +109,18 @@ export const usePowerLevelTags = (room: Room, powerLevels: IPowerLevels): PowerL
+     const content = tagsEvent?.getContent<PowerLevelTags>();
+     const powerToTags: PowerLevelTags = { ...content };
+ 
++    const rayeTeamTag = powerToTags[100] ?? DEFAULT_TAGS[100];
++    const botTag = powerToTags[60] ?? DEFAULT_TAGS[60];
++    powerToTags[100] = rayeTeamTag;
++    powerToTags[60] = botTag;
++
+     const powers = getUsedPowers(powerLevels);
+     Array.from(powers).forEach((power) => {
+-      if (powerToTags[power]?.name === undefined) {
++      if (power === 95 || power === 60) {
++        powerToTags[power] = botTag;
++      } else if (power >= 75) {
++        powerToTags[power] = rayeTeamTag;
++      } else if (powerToTags[power]?.name === undefined) {
+         powerToTags[power] = DEFAULT_TAGS[power] ?? generateFallbackTag(DEFAULT_TAGS, power);
+       }
+     });
+@@ -107,10 +131,14 @@ export const usePowerLevelTags = (room: Room, powerLevels: IPowerLevels): PowerL
    return powerLevelTags;
  };
  
@@ -1501,6 +1521,14 @@ index 0a6cca5..9e07b9e 100644
  export const getPowerLevelTag = (
    powerLevelTags: PowerLevelTags,
    powerLevel: number
+ ): MemberPowerTag => {
+-  const tag: MemberPowerTag | undefined = powerLevelTags[powerLevel];
+-  return tag ?? generateFallbackTag(powerLevelTags, powerLevel);
++  const normalized = normalizeRayePower(powerLevel);
++  const tag: MemberPowerTag | undefined =
++    powerLevelTags[normalized] ?? DEFAULT_TAGS[normalized] ?? powerLevelTags[powerLevel];
++  return tag ?? generateFallbackTag(powerLevelTags, normalized);
+ };
 diff --git a/src/app/pages/auth/AuthFooter.tsx b/src/app/pages/auth/AuthFooter.tsx
 index b0b9431..9b2be6a 100644
 --- a/src/app/pages/auth/AuthFooter.tsx

@@ -9,6 +9,7 @@ pub mod entitlements;
 pub mod error;
 pub mod friends;
 pub mod hub;
+pub mod media;
 mod matrix;
 pub mod moderation;
 pub mod ratelimit;
@@ -132,6 +133,15 @@ pub fn router(state: Shared) -> Router {
         .route("/api/me/sparks", get(entitlements::my_sparks))
         .route("/api/badges", get(entitlements::catalog))
         .route("/api/plans", get(entitlements::plans))
+        .route("/api/me/storage", get(media::usage))
+        .route("/api/media/reserve", post(media::reserve))
+        .route("/api/media/{id}/commit", post(media::commit))
+        .route("/api/media/{id}", delete(media::cancel))
+        .route("/api/media/refs", post(media::add_ref))
+        .route("/api/media/refs/{event_id}", delete(media::drop_refs))
+        .route("/api/storage/collect", post(media::executor_collect))
+        .route("/api/storage/purged", post(media::executor_purged))
+        .route("/api/storage/accessible", get(media::executor_accessible))
         .route("/api/badges/by-mxid/{mxid}", get(entitlements::of_mxid))
         .route("/api/users/{id}/badges", get(entitlements::of_user))
         .route("/api/sparks", post(entitlements::give))

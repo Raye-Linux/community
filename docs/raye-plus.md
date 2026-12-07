@@ -106,3 +106,44 @@ Design:
     they can really be met.
 
   No preset is offered unless the hardware and network actually sustain it.
+
+## Attachment lifecycle (Raye Flow storage): done, server side
+
+`src/media.rs`, `migrations/0009_media_lifecycle.sql`, `tests/media.rs` (3 tests; quota lock and
+reference ownership verified failing when disabled).
+
+- **Reserve → commit → reference.** Clients reserve bytes before uploading. The per-file plan
+  limit and the storage quota are checked under a row lock, so parallel reservations cannot
+  overshoot. The commit records the stored size (never more than reserved). Each message using
+  the file adds a reference, which needs membership of the room.
+- **Deletion.** Redacting a message drops its references; only the person who recorded a
+  reference, or a server administrator, may drop it. When the last reference goes, the object
+  stays recoverable for `RAYE_MEDIA_RETENTION_MINUTES` (24 h), then becomes `deleted`.
+  - A deleted object stops counting against the quota and stops being served: nginx
+    `auth_request` on downloads and thumbnails, in `deploy/nginx-matrix.conf`.
+  - It cannot be referenced again (409).
+  - Media shared by another message survives.
+- **Abandoned uploads.** Expired reservations and committed files that were never sent
+  (`RAYE_MEDIA_UNREFERENCED_MINUTES`, 30) are collected automatically.
+- **Race safety.** Adding a reference locks the row and pushes its deadline. Collection is one
+  `UPDATE … WHERE expires_at < now()`, which Postgres re-checks on the locked row.
+- **Storage executor.** `POST /api/storage/collect` lists files to purge and
+  `POST /api/storage/purged` confirms them. Both use the bearer `RAYE_MEDIA_EXECUTOR_TOKEN`,
+  which must be at least 32 characters; without it the endpoints are disabled.
+- **Encrypted rooms.** The object is the ciphertext; the server never has the keys.
+
+Limitations (not done):
+
+- The physical file purge is not wired. Removing a file from Tuwunel's media store needs its
+  media-delete admin interface, which has not been verified. Until then, deleted objects are
+  inaccessible and free in quota, but their bytes stay on disk.
+- `deploy/media_gc.py` still evicts the oldest files when the media volume passes 90 % of its
+  cap, **including files still referenced**. That contradicts the lifecycle rules. Proposal:
+  replace eviction with the executor purge list, and alert when the disk is full. This needs
+  approval, because it changes production behavior.
+- `deploy/media_proxy.py` buffers whole uploads in memory, re-encodes images and videos lossily,
+  and is capped at 100 MB by nginx. 5 GB uploads need a streaming, resumable upload path
+  (chunks from `native/flow`, tus-style offsets) before the cap can rise. Not done.
+- Copies already downloaded by recipients, and P2P transfers (never stored on the server), are
+  outside server-side deletion.
+- Browsers may keep cached media until they restart; the client drops its object URLs on reload.

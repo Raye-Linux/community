@@ -250,6 +250,11 @@ fn deliver(app: &Shared, (event, audience): (Value, Audience)) {
 
 // --- Authorization ---------------------------------------------------------------
 
+/// The Matrix ID of a Community account, when it has one.
+pub async fn mxid_of_account(app: &Shared, account: Uuid) -> Result<Option<String>> {
+    mxid_of(app, account).await
+}
+
 async fn mxid_of(app: &Shared, account: Uuid) -> Result<Option<String>> {
     let lp: Option<String> = sqlx::query_scalar("SELECT localpart FROM matrix_users WHERE account_id = $1")
         .bind(account)

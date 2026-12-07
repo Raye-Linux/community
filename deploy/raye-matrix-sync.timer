@@ -1,0 +1,10 @@
+[Unit]
+Description=Periodic Raye Account -> Matrix role and room sync
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

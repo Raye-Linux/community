@@ -1,0 +1,50 @@
+# Tuwunel configuration for Raye Community (Matrix).
+# Place at /etc/tuwunel/tuwunel.toml (0640 root:tuwunel) and fill in the Ed25519 public key.
+
+[global]
+server_name = "rayelinux.com"
+database_path = "/var/lib/tuwunel"
+max_request_size = "32 MiB"
+
+[global.http.listen]
+address = ["192.168.8.201", "127.0.0.1"]
+port = 8008
+
+[global.federation]
+enable = false
+
+[global.registration]
+enable = false
+displayname_suffix = ""
+grant_admin_to_first_user = false
+
+[global.presence]
+allow_local = true
+allow_incoming = false
+allow_outgoing = false
+idle_timeout_s = 300
+offline_timeout_s = 1800
+
+[global.jwt]
+enable = true
+format = "EDDSA"
+algorithm = "EdDSA"
+# Public key matching RAYE_COMMUNITY_MATRIX_SEED in /etc/raye-community/server.env
+secret = """
+-----BEGIN PUBLIC KEY-----
+REPLACE_WITH_ED25519_PUBLIC_KEY
+-----END PUBLIC KEY-----
+"""
+register_user = true
+audience = ["raye-matrix"]
+issuer = ["raye-community"]
+require_exp = true
+
+[global.cache]
+capacity_modifier = 0.25
+
+[global.rocksdb]
+cache_capacity_mb = 64.0
+
+[global.well_known]
+client = "https://community.rayelinux.com"

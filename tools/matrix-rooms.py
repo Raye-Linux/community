@@ -88,6 +88,7 @@ CATEGORIES = (
 # Exactly ONE tag per role (no duplicate Raye Team or Bot entries).
 POWER_LEVEL_TAGS = {
     "100": {"name": "Raye Team", "color": "#7b3cff"},
+    "70": {"name": "Admin", "color": "#ef4444"},
     "60": {"name": "Bot", "color": "#8d55ff"},
     "50": {"name": "Moderator", "color": "#2ecc71"},
     "40": {"name": "Developer", "color": "#38bdf8"},
@@ -221,8 +222,10 @@ def power_level_for(role, badges, banned=False, muted=False, localpart=None):
     if localpart and localpart.strip().lower() in OWNER_LOCALPARTS:
         return 100
     badge_set = set(badges or ())
-    if role in ("admin", "staff") or "raye-team" in badge_set:
+    if role == "staff" or "raye-team" in badge_set:
         return 90
+    if role == "admin" or "admin" in badge_set:
+        return 70
     if role == "moderator" or "moderator" in badge_set:
         return 50
     if "developer" in badge_set:

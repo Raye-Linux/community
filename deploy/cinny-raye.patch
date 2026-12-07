@@ -79,6 +79,48 @@ index 27adadb..d97e784 100644
          </Text>
        </Box>
      </Box>
+diff --git a/src/app/components/user-avatar/UserAvatar.tsx b/src/app/components/user-avatar/UserAvatar.tsx
+index d9de9b7..b3cff79 100644
+--- a/src/app/components/user-avatar/UserAvatar.tsx
++++ b/src/app/components/user-avatar/UserAvatar.tsx
+@@ -1,5 +1,5 @@
+ import { AvatarFallback, AvatarImage, color } from 'folds';
+-import React, { ReactEventHandler, ReactNode, useState } from 'react';
++import React, { ReactEventHandler, ReactNode, useEffect, useState } from 'react';
+ import classNames from 'classnames';
+ import * as css from './UserAvatar.css';
+ import colorMXID from '../../../util/colorMXID';
+@@ -13,6 +13,22 @@ type UserAvatarProps = {
+ };
+ export function UserAvatar({ className, userId, src, alt, renderFallback }: UserAvatarProps) {
+   const [error, setError] = useState(false);
++  const [retryCount, setRetryCount] = useState(0);
++
++  useEffect(() => {
++    setError(false);
++    setRetryCount(0);
++  }, [src]);
++
++  useEffect(() => {
++    if (!error || !src || retryCount >= 2) return undefined;
++    const delay = retryCount === 0 ? 700 : 2000;
++    const timer = window.setTimeout(() => {
++      setError(false);
++      setRetryCount((c) => c + 1);
++    }, delay);
++    return () => window.clearTimeout(timer);
++  }, [error, src, retryCount]);
+ 
+   const handleLoad: ReactEventHandler<HTMLImageElement> = (evt) => {
+     evt.currentTarget.setAttribute('data-image-loaded', 'true');
+@@ -31,6 +47,7 @@ export function UserAvatar({ className, userId, src, alt, renderFallback }: User
+ 
+   return (
+     <AvatarImage
++      key={`${src}#${retryCount}`}
+       className={classNames(css.UserAvatar, className)}
+       src={src}
+       alt={alt}
 diff --git a/src/app/components/user-profile/UserHero.tsx b/src/app/components/user-profile/UserHero.tsx
 index 0e7fb74..9beb72b 100644
 --- a/src/app/components/user-profile/UserHero.tsx

@@ -1,0 +1,1 @@
+rm_conffile /etc/xdg/autostart/raye-community.desktop 1.1~ raye-community

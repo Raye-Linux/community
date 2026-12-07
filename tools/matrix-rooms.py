@@ -145,11 +145,53 @@ SEED_MESSAGES = {
         "- `!ticket team <short description>` — Questions about joining the Raye Team\n\n"
         "A private room will be created with only you and the Raye Team."
     ),
+    "announcements": (
+        "**Raye Community is now officially live! 🎉**\n\n"
+        "Welcome to the official **Raye Community** — built directly into Raye Linux and powered by your Raye Account.\n\n"
+        "What's here:\n"
+        "- **All community channels** organized by category (News, Community, Help, Feedback, Gaming & Windows apps, Development, Beta program)\n"
+        "- **Raye Assistant (AI)** answering technical questions in `#help`\n"
+        "- **Private Support Tickets** in `#support` (click **Create a Ticket** or type `!ticket <subject>`)\n"
+        "- **Automatic Raye Account sync** for your profile picture, display name, roles, and badges\n"
+        "- **Custom statuses**, encrypted rooms, and optimized photo & video uploads\n\n"
+        "Thank you for being part of Raye Linux!"
+    ),
+    "release-notes": (
+        "**Raye Linux 1.0 — Latest Release Notes**\n\n"
+        "Recent highlights across Raye Linux updates:\n"
+        "- **Raye Community 1.0**: Official Matrix-powered community with Raye Account SSO, pinned next to Settings on the taskbar, desktop notifications, and no boot autostart.\n"
+        "- **Raye Shell & Theme 1.0.11**: Cleaner taskbar context menus (centered & screen-clamped), hidden Plasma applet settings actions, rounded top corners for borderless windows, DankMaterialShell option on Hyprland.\n"
+        "- **Display & Hardware Fixes**: Native preferred resolution & 144 Hz refresh rate preserved over fake console-downscale 4K EDID modes, multi-display selector in Settings, Compatibility mode (`intel_iommu=off intremap=off`) for Intel Macs and older PCs, and legacy NVIDIA GPU guidance.\n"
+        "- **System Protection**: Raye Store and Raye Settings block uninstalling core Raye/desktop packages and their transitive dependencies.\n"
+        "- **Windows Apps**: Added LINE for PC profile and improved per-app isolation.\n\n"
+        "Future release notes will be posted directly in this channel."
+    ),
+    "videos": (
+        "**Raye Linux Official Videos 🎬**\n\n"
+        "Watch official Raye Linux demos, release highlights, and walkthroughs on our YouTube channel:\n"
+        "https://www.youtube.com/@RayeLinux\n\n"
+        "Every new Raye Linux video will be shared right here in `#videos`!"
+    ),
+    "help": (
+        "**Raye Linux Help Forum**\n\n"
+        "Need help with Raye Linux? Click **New Help Post** at the top of this channel (or post your question directly) with:\n"
+        "1. What you were trying to do\n"
+        "2. What happened (error message or screenshot)\n"
+        "3. Your Raye version and hardware (GPU, laptop/desktop)\n\n"
+        "**Raye Assistant** and the community will reply right inside your thread. For private account or moderation issues, use `#support`."
+    ),
     "join-the-team": (
         "**Join the Raye Team**\n\n"
-        "Want to help build Raye Linux as a developer, translator, designer, moderator, or beta tester?\n\n"
-        "Apply here: https://rayelinux.com/en/join-us\n"
-        "Once accepted, your Raye Account badges and private team/beta rooms unlock automatically!"
+        "Want to help build Raye Linux? We welcome contributors across:\n"
+        "- **Developers** (C++/Qt/QML, Rust, Python, Linux packaging & kernel)\n"
+        "- **Translators** (localizing Raye apps & website)\n"
+        "- **Designers** (UI/UX, icons, themes)\n"
+        "- **Moderators** (helping keep Raye Community welcoming and safe)\n"
+        "- **Beta Testers** (testing Dev & Beta builds and reporting bugs)\n\n"
+        "**How to apply:**\n"
+        "1. Fill out the application form at https://rayelinux.com/en/join-us\n"
+        "2. Include links to your past work (GitHub, portfolio, translations, or bug reports)\n"
+        "3. Once accepted, your Raye Account role, badges, and private team/beta channels unlock automatically!"
     ),
 }
 

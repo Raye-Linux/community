@@ -1,3 +1,12 @@
+diff --git a/build.config.ts b/build.config.ts
+index ec8a41d..a132a22 100644
+--- a/build.config.ts
++++ b/build.config.ts
+@@ -1,3 +1,3 @@
+ export default {
+-  base: '/',
++  base: '/cinny/',
+ };
 diff --git a/src/app/components/room-intro/RoomIntro.tsx b/src/app/components/room-intro/RoomIntro.tsx
 index ce55099..cf107c3 100644
 --- a/src/app/components/room-intro/RoomIntro.tsx
@@ -93,7 +102,7 @@ index 8601c36..f1806e4 100644
      []
    );
 diff --git a/src/app/features/room/MembersDrawer.tsx b/src/app/features/room/MembersDrawer.tsx
-index d920507..84cf15d 100644
+index d920507..c441b13 100644
 --- a/src/app/features/room/MembersDrawer.tsx
 +++ b/src/app/features/room/MembersDrawer.tsx
 @@ -70,9 +70,16 @@ function MemberDrawerHeader({ room }: MemberDrawerHeaderProps) {
@@ -105,7 +114,7 @@ index d920507..84cf15d 100644
 -          </Text>
 +          {(() => {
 +            const rawCount = room.getJoinedMemberCount();
-+            const hasSystemAdmin = room.getJoinedMembers().some((m) => m.userId.startsWith('@raye-admin:'));
++            const sysCount = room.getJoinedMembers().filter((m) => m.userId.startsWith('@raye-admin:') || m.userId.startsWith('@provisioner:')).length;
 +            const visibleCount = Math.max(0, rawCount - (hasSystemAdmin ? 1 : 0));
 +            return (
 +              <Text title={`${visibleCount} Members`} size="H5" truncate>
@@ -138,7 +147,7 @@ index d920507..84cf15d 100644
        </Box>
      </MenuItem>
    );
-@@ -203,9 +220,35 @@ export function MembersDrawer({ room, members }: MembersDrawerProps) {
+@@ -203,9 +220,37 @@ export function MembersDrawer({ room, members }: MembersDrawerProps) {
  
    const typingMembers = useRoomTypingMember(room.roomId);
  
@@ -155,8 +164,10 @@ index d920507..84cf15d 100644
 +      const aBot = isRayeBotMember(a);
 +      const bBot = isRayeBotMember(b);
 +      if (aBot && bBot) return 0;
-+      const aPl = aBot ? 60 : getPowerLevel(a.userId);
-+      const bPl = bBot ? 60 : getPowerLevel(b.userId);
++      const rawA = getPowerLevel(a.userId);
++      const rawB = getPowerLevel(b.userId);
++      const aPl = aBot ? 60 : rawA >= 75 ? 100 : rawA;
++      const bPl = bBot ? 60 : rawB >= 75 ? 100 : rawB;
 +      if (aPl !== bPl) return bPl - aPl;
 +      return memberPowerSort(a, b);
 +    },
@@ -168,7 +179,7 @@ index d920507..84cf15d 100644
 -    [members, membershipFilter, memberSort, memberPowerSort]
 +    () =>
 +      members
-+        .filter((m) => !m.userId.startsWith('@raye-admin:'))
++        .filter((m) => !m.userId.startsWith('@raye-admin:') && !m.userId.startsWith('@provisioner:'))
 +        .filter(membershipFilter.filterFn)
 +        .sort(memberSort.sortFn)
 +        .sort(displayPowerSort),
@@ -176,6 +187,246 @@ index d920507..84cf15d 100644
    );
  
    const [result, search, resetSearch] = useAsyncSearch(
+@@ -217,7 +262,16 @@ export function MembersDrawer({ room, members }: MembersDrawerProps) {
+ 
+   const processMembers = result ? result.items : filteredMembers;
+ 
+-  const PLTagOrRoomMember = useFlattenPowerTagMembers(processMembers, getPowerTag);
++  const unifiedGetPowerTag = useCallback(
++    (powerLevel: number) => {
++      if (powerLevel === 95 || powerLevel === 60) return getPowerTag(60);
++      if (powerLevel >= 75) return getPowerTag(100);
++      return getPowerTag(powerLevel);
++    },
++    [getPowerTag]
++  );
++
++  const PLTagOrRoomMember = useFlattenPowerTagMembers(processMembers, unifiedGetPowerTag);
+ 
+   const virtualizer = useVirtualizer({
+     count: PLTagOrRoomMember.length,
+diff --git a/src/app/features/room/RayeChannelBanner.tsx b/src/app/features/room/RayeChannelBanner.tsx
+new file mode 100644
+index 0000000..32a0984
+--- /dev/null
++++ b/src/app/features/room/RayeChannelBanner.tsx
+@@ -0,0 +1,181 @@
++import React, { useState } from 'react';
++import { Box, Button, Input, Text, config, toRem } from 'folds';
++import { Room } from 'matrix-js-sdk';
++import { useMatrixClient } from '../../hooks/useMatrixClient';
++import RayeLogo from '../../../../public/raye-logo.png';
++
++const CATEGORIES = [
++  { id: 'help', label: 'Help' },
++  { id: 'bug', label: 'Bug Report' },
++  { id: 'appeal', label: 'Appeal' },
++  { id: 'team', label: 'Team' },
++  { id: 'press', label: 'Press' },
++];
++
++export function RayeChannelBanner({ room }: { room: Room }) {
++  const mx = useMatrixClient();
++  const alias = (room.getCanonicalAlias() || '').toLowerCase();
++  const isSupport = alias.startsWith('#support:');
++  const isHelp = alias.startsWith('#help:');
++
++  const [open, setOpen] = useState(false);
++  const [category, setCategory] = useState('help');
++  const [title, setTitle] = useState('');
++  const [details, setDetails] = useState('');
++  const [sending, setSending] = useState(false);
++  const [notice, setNotice] = useState('');
++
++  if (!isSupport && !isHelp) return null;
++
++  const submitTicket = async () => {
++    const subj = title.trim();
++    if (!subj || sending) return;
++    setSending(true);
++    setNotice('');
++    try {
++      await mx.sendTextMessage(room.roomId, `!ticket ${category} ${subj}`);
++      setTitle('');
++      setOpen(false);
++      setNotice('Ticket requested! Your private ticket channel will appear in the sidebar in a moment.');
++    } catch {
++      setNotice('Could not open ticket. Please try again.');
++    } finally {
++      setSending(false);
++    }
++  };
++
++  const submitHelpPost = async () => {
++    const subj = title.trim();
++    const body = details.trim();
++    if (!subj || sending) return;
++    setSending(true);
++    setNotice('');
++    try {
++      const text = body ? `**${subj}**\n\n${body}` : `**${subj}**`;
++      await mx.sendTextMessage(room.roomId, text);
++      setTitle('');
++      setDetails('');
++      setOpen(false);
++      setNotice('Help post created! Raye Assistant and the community will reply in a thread.');
++    } catch {
++      setNotice('Could not create help post. Please try again.');
++    } finally {
++      setSending(false);
++    }
++  };
++
++  return (
++    <Box
++      direction="Column"
++      gap="200"
++      style={{
++        margin: `${config.space.S200} ${config.space.S400} 0`,
++        padding: config.space.S300,
++        borderRadius: config.radii.R400,
++        background: 'rgba(123, 60, 255, 0.10)',
++        border: '1px solid rgba(168, 123, 255, 0.28)',
++      }}
++    >
++      <Box alignItems="Center" justifyContent="SpaceBetween" gap="300" wrap="Wrap">
++        <Box alignItems="Center" gap="200">
++          <img src={RayeLogo} alt="Raye" width="32" height="32" style={{ borderRadius: toRem(8) }} />
++          <Box direction="Column" gap="50">
++            <Text size="H5">{isSupport ? 'Raye Support Tickets' : 'Raye Help Forum'}</Text>
++            <Text size="T200" priority="300">
++              {isSupport
++                ? 'Need private assistance from the Raye Team? Click below to open a private ticket.'
++                : 'Post your question below — Raye Assistant (AI) and the community reply in threads.'}
++            </Text>
++          </Box>
++        </Box>
++        <Button
++          size="300"
++          variant="Primary"
++          onClick={() => {
++            setOpen((v) => !v);
++            setNotice('');
++          }}
++        >
++          <Text size="B300">{open ? 'Close' : isSupport ? 'Create a Ticket' : 'New Help Post'}</Text>
++        </Button>
++      </Box>
++
++      {notice && (
++        <Text size="T200" style={{ color: '#a87bff' }}>
++          {notice}
++        </Text>
++      )}
++
++      {open && isSupport && (
++        <Box direction="Column" gap="200" style={{ paddingTop: config.space.S100 }}>
++          <Box gap="100" wrap="Wrap">
++            {CATEGORIES.map((c) => (
++              <Button
++                key={c.id}
++                size="300"
++                variant={category === c.id ? 'Primary' : 'SurfaceVariant'}
++                fill={category === c.id ? 'Soft' : 'None'}
++                onClick={() => setCategory(c.id)}
++              >
++                <Text size="B300">{c.label}</Text>
++              </Button>
++            ))}
++          </Box>
++          <Box gap="200" alignItems="Center">
++            <Box grow="Yes">
++              <Input
++                size="300"
++                variant="SurfaceVariant"
++                placeholder="Describe your issue briefly (e.g. Wi-Fi not detected after update)…"
++                value={title}
++                maxLength={140}
++                onChange={(e) => setTitle(e.target.value)}
++                onKeyDown={(e) => {
++                  if (e.key === 'Enter') {
++                    e.preventDefault();
++                    submitTicket();
++                  }
++                }}
++              />
++            </Box>
++            <Button size="300" variant="Primary" disabled={sending || !title.trim()} onClick={submitTicket}>
++              <Text size="B300">{sending ? 'Opening…' : 'Open Ticket'}</Text>
++            </Button>
++          </Box>
++        </Box>
++      )}
++
++      {open && isHelp && (
++        <Box direction="Column" gap="200" style={{ paddingTop: config.space.S100 }}>
++          <Input
++            size="300"
++            variant="SurfaceVariant"
++            placeholder="Question title (e.g. How do I enable NVIDIA drivers on Raye Linux?)"
++            value={title}
++            maxLength={140}
++            onChange={(e) => setTitle(e.target.value)}
++          />
++          <Input
++            size="300"
++            variant="SurfaceVariant"
++            placeholder="Details: what you tried, hardware, Raye version…"
++            value={details}
++            maxLength={600}
++            onChange={(e) => setDetails(e.target.value)}
++            onKeyDown={(e) => {
++              if (e.key === 'Enter') {
++                e.preventDefault();
++                submitHelpPost();
++              }
++            }}
++          />
++          <Box justifyContent="End">
++            <Button size="300" variant="Primary" disabled={sending || !title.trim()} onClick={submitHelpPost}>
++              <Text size="B300">{sending ? 'Posting…' : 'Post Question'}</Text>
++            </Button>
++          </Box>
++        </Box>
++      )}
++    </Box>
++  );
++}
+diff --git a/src/app/features/room/RoomTimeline.tsx b/src/app/features/room/RoomTimeline.tsx
+index c533528..23c44fe 100644
+--- a/src/app/features/room/RoomTimeline.tsx
++++ b/src/app/features/room/RoomTimeline.tsx
+@@ -438,8 +438,8 @@ export function RoomTimeline({ room, eventId, roomInputRef, editor }: RoomTimeli
+   const [messageSpacing] = useSetting(settingsAtom, 'messageSpacing');
+   const [legacyUsernameColor] = useSetting(settingsAtom, 'legacyUsernameColor');
+   const direct = useIsDirectRoom();
+-  const [hideMembershipEvents] = useSetting(settingsAtom, 'hideMembershipEvents');
+-  const [hideNickAvatarEvents] = useSetting(settingsAtom, 'hideNickAvatarEvents');
++  const hideMembershipEvents = true;
++  const hideNickAvatarEvents = true;
+   const [mediaAutoLoad] = useSetting(settingsAtom, 'mediaAutoLoad');
+   const [urlPreview] = useSetting(settingsAtom, 'urlPreview');
+   const [encUrlPreview] = useSetting(settingsAtom, 'encUrlPreview');
+diff --git a/src/app/features/room/RoomView.tsx b/src/app/features/room/RoomView.tsx
+index a4f0d7a..08411de 100644
+--- a/src/app/features/room/RoomView.tsx
++++ b/src/app/features/room/RoomView.tsx
+@@ -10,6 +10,7 @@ import { useMatrixClient } from '../../hooks/useMatrixClient';
+ import { useEditor } from '../../components/editor';
+ import { RoomInputPlaceholder } from './RoomInputPlaceholder';
+ import { RoomTimeline } from './RoomTimeline';
++import { RayeChannelBanner } from './RayeChannelBanner';
+ import { RoomViewTyping } from './RoomViewTyping';
+ import { RoomTombstone } from './RoomTombstone';
+ import { RoomInput } from './RoomInput';
+@@ -93,6 +94,7 @@ export function RoomView({ eventId }: { eventId?: string }) {
+   return (
+     <Page ref={roomViewRef}>
+       <Box grow="Yes" direction="Column">
++        <RayeChannelBanner room={room} />
+         <RoomTimeline
+           key={roomId}
+           room={room}
 diff --git a/src/app/features/room/RoomViewHeader.tsx b/src/app/features/room/RoomViewHeader.tsx
 index 8089b5e..7075900 100644
 --- a/src/app/features/room/RoomViewHeader.tsx

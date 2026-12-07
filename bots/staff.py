@@ -111,6 +111,9 @@ class StaffBot:
         self.admin_token = admin_token
         self.room_ids: dict[str, str] = {}
         self.public_room_ids: list[str] = []
+        self._recent_msgs: dict[str, list[float]] = {}
+        self._automod_strikes: dict[str, int] = {}
+        self._propagating_roles: bool = False
 
     async def _discover_public_rooms(self) -> list[str]:
         if self.public_room_ids:
@@ -133,7 +136,7 @@ class StaffBot:
 
     async def refresh_rooms(self) -> None:
         key_aliases = (
-            "raye-linux", "support", "tickets-space", "team-commands", "team-chat",
+            "raye-linux", "welcome", "support", "tickets-space", "team-commands", "team-chat",
             "moderation", "server-logs", "bot-actions", "ticket-logs",
             "announcements", "release-notes", "roadmap",
         )
@@ -822,8 +825,115 @@ class StaffBot:
                 etype = event.get("type")
                 if etype == "m.room.member" and room_id == space_rid:
                     await self._handle_membership_audit(event)
+                elif etype == "m.room.power_levels":
+                    await self._handle_power_levels_sync(room_id, event)
                 elif etype == "m.room.message":
                     await self.handle_message(room_id, event)
+
+    async def _handle_power_levels_sync(self, source_room_id: str, event: dict[str, Any]) -> None:
+        """When an owner/admin changes a user's role in one room, sync it across all rooms."""
+        if self._propagating_roles:
+            return
+        sender = event.get("sender", "")
+        if not sender or sender == self.client.user_id or sender.startswith("@provisioner:") or sender.startswith("@raye-admin:"):
+            return
+        new_users = dict((event.get("content") or {}).get("users") or {})
+        old_users = dict(((event.get("unsigned") or {}).get("prev_content") or {}).get("users") or {})
+        changed: list[tuple[str, int | None]] = []
+        for uid in set(new_users) | set(old_users):
+            if uid == self.client.user_id or uid.startswith("@provisioner:") or uid.startswith("@raye-admin:") or uid.startswith("@raye-assistant:"):
+                continue
+            old_pl = old_users.get(uid)
+            new_pl = new_users.get(uid)
+            if old_pl != new_pl:
+                changed.append((uid, int(new_pl) if new_pl is not None else None))
+        if not changed:
+            return
+        self._propagating_roles = True
+        try:
+            all_rooms = set(await self._discover_public_rooms())
+            for rid in self.room_ids.values():
+                all_rooms.add(rid)
+            all_rooms.discard(source_room_id)
+            for uid, new_pl in changed:
+                synced = 0
+                for rid in all_rooms:
+                    try:
+                        levels = await self.client.get_state(rid, "m.room.power_levels")
+                        if not isinstance(levels, dict):
+                            continue
+                        users = dict(levels.get("users") or {})
+                        if new_pl is None or new_pl == 0:
+                            if uid not in users:
+                                continue
+                            users.pop(uid, None)
+                        else:
+                            if users.get(uid) == new_pl:
+                                continue
+                            users[uid] = new_pl
+                        levels["users"] = users
+                        await self.client.put_state(rid, "m.room.power_levels", levels)
+                        synced += 1
+                    except Exception:
+                        pass
+                if synced > 0:
+                    await self._log_to(
+                        "server-logs",
+                        f"🛡️ Role change for `{uid}` (PL `{new_pl or 0}`) by `{sender}` synced across {synced} channel(s).",
+                    )
+        finally:
+            self._propagating_roles = False
+
+    async def _check_automod(self, room_id: str, sender: str, body: str, event_id: str) -> bool:
+        """Return True if Auto-Mod intervened and the message should be ignored."""
+        if not event_id or sender.startswith("@raye-assistant:") or sender.startswith("@provisioner:"):
+            return False
+        power = await self._caller_power(room_id, sender)
+        if power >= 50:
+            return False
+
+        reason = None
+        low = body.lower()
+
+        # 1. Anti-mass mention (@room)
+        if "@room" in low:
+            reason = "Unauthorized @room mention"
+
+        # 2. Anti-external invite / phishing links (allow discord.gg/rayelinux)
+        if not reason:
+            invite_match = re.search(r"(?:discord\.gg|discord\.com/invite|t\.me)/([a-z0-9_-]+)", low)
+            if invite_match and invite_match.group(1) != "rayelinux":
+                reason = "Unauthorized external invite link"
+
+        # 3. Anti-flood (> 6 messages in 5 seconds)
+        now = time.time()
+        bucket = [ts for ts in self._recent_msgs.get(sender, []) if now - ts <= 5.0]
+        bucket.append(now)
+        self._recent_msgs[sender] = bucket
+        if not reason and len(bucket) > 6:
+            reason = "Message flooding / spam"
+
+        if not reason:
+            return False
+
+        try:
+            await self.client.redact(room_id, event_id, reason=f"Auto-Mod: {reason}")
+        except Exception:
+            pass
+
+        strikes = self._automod_strikes.get(sender, 0) + 1
+        self._automod_strikes[sender] = strikes
+        await self._log_to("bot-actions", f"🤖 Auto-Mod removed a message from `{sender}`: {reason} (strike {strikes}).")
+
+        if strikes >= 2 and reason == "Message flooding / spam":
+            self._automod_strikes[sender] = 0
+            await self._set_user_power_in_public_rooms(sender, -1)
+            self.store.add_timed_action("mute", sender, time.time() + 300, "Auto-Mod: repeated spam")
+            await self._log_to("server-logs", f"🔇 Auto-Mod muted `{sender}` for 5m (repeated spam).")
+            await self.client.send_message(room_id, f"⚠️ `{sender}` was muted for 5 minutes by Auto-Mod (spam).")
+        else:
+            await self.client.send_message(room_id, f"⚠️ Auto-Mod removed a message from `{sender}`: {reason}.")
+        return True
 
     async def _handle_membership_audit(self, event: dict[str, Any]) -> None:
         state_key = event.get("state_key", "")
@@ -833,7 +943,13 @@ class StaffBot:
         if membership == prev or not state_key:
             return
         if membership == "join":
+            display = (event.get("content") or {}).get("displayname") or state_key.split(":")[0].lstrip("@")
             await self._log_to("server-logs", f"➕ `{state_key}` joined Raye Community.")
+            if not state_key.startswith("@raye-staff:") and not state_key.startswith("@raye-assistant:") and not state_key.startswith("@provisioner:"):
+                await self._log_to(
+                    "welcome",
+                    f"👋 Welcome **{display}** to Raye Community! Feel free to say hi in `#general` or `#general-fr`.",
+                )
         elif membership == "leave":
             if sender != state_key:
                 reason = (event.get("content") or {}).get("reason", "")
@@ -852,12 +968,14 @@ class StaffBot:
         if content.get("msgtype") != "m.text":
             return
         body = str(content.get("body") or "").strip()
+        event_id = event.get("event_id", "")
+        if await self._check_automod(room_id, sender, body, event_id):
+            return
         if not body.startswith("!"):
             return
         parts = body.split(None, 1)
         cmd = parts[0].lower()
         args = parts[1] if len(parts) > 1 else ""
-        event_id = event.get("event_id", "")
 
         power = await self._caller_power(room_id, sender)
         try:

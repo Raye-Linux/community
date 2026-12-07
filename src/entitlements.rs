@@ -257,53 +257,66 @@ pub struct ShownBadge {
     pub description: String,
     pub level: i32,
     pub awarded_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub visible: Option<bool>,
 }
 
 /// Badges shown on a profile: stored ones still valid and not hidden, plus derived ones.
 pub async fn badges_of(app: &Shared, account: Uuid) -> Result<Vec<ShownBadge>> {
-    let rows: Vec<(String, String, String, i32, OffsetDateTime)> = sqlx::query_as(
-        "SELECT b.id, b.name, b.description, ab.level, ab.awarded_at
+    badges_for(app, account, false).await
+}
+
+async fn badges_for(app: &Shared, account: Uuid, include_hidden: bool) -> Result<Vec<ShownBadge>> {
+    let rows: Vec<(String, String, String, i32, OffsetDateTime, bool)> = sqlx::query_as(
+        "SELECT b.id, b.name, b.description, ab.level, ab.awarded_at, ab.hidden
          FROM account_badges ab JOIN badges b ON b.id = ab.badge_id
-         WHERE ab.account_id = $1 AND ab.revoked_at IS NULL AND NOT ab.hidden
+         WHERE ab.account_id = $1 AND ab.revoked_at IS NULL AND ($2 OR NOT ab.hidden)
            AND (ab.expires_at IS NULL OR ab.expires_at > now()) AND NOT b.derived
          ORDER BY b.sort",
     )
     .bind(account)
+    .bind(include_hidden)
     .fetch_all(&app.db)
     .await?;
     let mut out: Vec<ShownBadge> = rows
         .into_iter()
-        .map(|(id, name, description, level, at)| ShownBadge { id, name, description, level, awarded_at: Some(rfc3339(at)) })
+        .map(|(id, name, description, level, at, hidden)| ShownBadge { id, name, description, level, awarded_at: Some(rfc3339(at)), visible: include_hidden.then_some(!hidden) })
         .collect();
     let hidden: Vec<String> = sqlx::query_scalar("SELECT badge_id FROM account_badges WHERE account_id = $1 AND hidden")
         .bind(account)
         .fetch_all(&app.db)
         .await?;
     let ent = of(app, account).await?;
-    let derived = |id: &str| -> Option<(String, String)> {
-        if hidden.iter().any(|h| h == id) {
+    let derived = |id: &str| -> Option<(String, String, Option<bool>)> {
+        let visible = !hidden.iter().any(|h| h == id);
+        if !visible && !include_hidden {
             return None;
         }
         match id {
-            "raye-plus" => Some(("Raye Plus".into(), "Supports Raye with a Raye Plus membership.".into())),
-            _ => Some(("Spark Supporter".into(), "Gives Sparks to a community.".into())),
+            "raye-plus" => Some(("Raye Plus".into(), "Supports Raye with a Raye Plus membership.".into(), include_hidden.then_some(visible))),
+            _ => Some(("Spark Supporter".into(), "Gives Sparks to a community.".into(), include_hidden.then_some(visible))),
         }
     };
     if ent.tier == "plus" {
-        if let Some((name, description)) = derived("raye-plus") {
-            out.push(ShownBadge { id: "raye-plus".into(), name, description, level: ent.plus_level as i32, awarded_at: None });
+        if let Some((name, description, visible)) = derived("raye-plus") {
+            out.push(ShownBadge { id: "raye-plus".into(), name, description, level: ent.plus_level as i32, awarded_at: None, visible });
         }
         let sparking: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM spark_allocations WHERE account_id = $1 AND released_at IS NULL)")
             .bind(account)
             .fetch_one(&app.db)
             .await?;
         if sparking {
-            if let Some((name, description)) = derived("spark-supporter") {
-                out.push(ShownBadge { id: "spark-supporter".into(), name, description, level: 0, awarded_at: None });
+            if let Some((name, description, visible)) = derived("spark-supporter") {
+                out.push(ShownBadge { id: "spark-supporter".into(), name, description, level: 0, awarded_at: None, visible });
             }
         }
     }
     Ok(out)
+}
+
+/// Active badges and their display preference, scoped to the signed-in account.
+pub async fn my_badges(State(app): State<Shared>, Member(v): Member) -> Result<Json<Value>> {
+    Ok(Json(json!({ "badges": badges_for(&app, v.account_id, true).await? })))
 }
 
 /// Active Sparks of a community: only allocations of people whose Raye Plus is

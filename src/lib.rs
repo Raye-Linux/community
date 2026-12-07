@@ -138,6 +138,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/auth/signout", post(auth::signout))
         .route("/api/me", get(auth::me))
         .route("/api/me/entitlements", get(entitlements::mine))
+        .route("/api/me/badges", get(entitlements::my_badges))
         .route("/api/me/badges/{badge}", put(entitlements::set_display))
         .route("/api/me/sparks", get(entitlements::my_sparks))
         .route("/api/badges", get(entitlements::catalog))

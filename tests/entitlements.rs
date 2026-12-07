@@ -119,6 +119,15 @@ async fn badges_are_awarded_by_administrators_and_early_supporter_is_kept() {
     assert_eq!(s, StatusCode::OK);
     let (_, b) = app.req(&admin, Method::GET, &badges(&ana), None).await;
     assert!(ids(&b).is_empty());
+    let (status, mine) = app.req(&ana, Method::GET, "/api/me/badges", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(mine["badges"].as_array().unwrap().iter().any(|b| b["id"] == "bug-hunter" && b["visible"] == false));
+    let (_, others) = app.req(&admin, Method::GET, "/api/me/badges", None).await;
+    assert!(!ids(&others).contains(&"bug-hunter".to_owned()));
+    assert_eq!(app.req(&ana, Method::PUT, "/api/me/badges/bug-hunter", Some(json!({"visible": true}))).await.0, StatusCode::OK);
+    let (_, public) = app.req(&admin, Method::GET, &badges(&ana), None).await;
+    assert!(ids(&public).contains(&"bug-hunter".to_owned()));
+    assert!(public["badges"][0].get("visible").is_none());
     let (s, _) = app.req(&ana, Method::PUT, "/api/me/badges/founder", Some(json!({"visible": true}))).await;
     assert_eq!(s, StatusCode::NOT_FOUND, "showing a badge one does not own");
     let (s, _) = app.req(&ana, Method::PUT, "/api/me/badges/raye-plus", Some(json!({"visible": true}))).await;

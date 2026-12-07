@@ -138,3 +138,300 @@ if (openSignIn()) {
   keepProfileSynced().then(acceptOfficialInvites);
 }
 window.addEventListener("hashchange", openSignIn);
+
+// Mobile phone detection + browser-specific "Add to Home Screen" guide.
+(function initMobileInstallBanner() {
+  const DISMISS_KEY = "raye_a2hs_dismissed_until";
+  const DISMISS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+  function isStandalone() {
+    return (
+      (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) ||
+      window.navigator.standalone === true
+    );
+  }
+
+  function detectDeviceAndBrowser() {
+    const ua = navigator.userAgent || "";
+    const isIOS =
+      /iPhone|iPad|iPod/i.test(ua) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    const isAndroid = /Android/i.test(ua);
+    const isPhone =
+      isIOS ||
+      isAndroid ||
+      /Mobile|webOS|BlackBerry|IEMobile|Opera Mini/i.test(ua);
+    if (!isPhone) return null;
+
+    const isInApp =
+      /FBAN|FBAV|Instagram|Line\/|MicroMessenger|Snapchat|TikTok|BytedanceWebview|Twitter|Discord/i.test(ua) ||
+      (isAndroid && /; wv\)/i.test(ua));
+
+    let browser = "other";
+    let browserLabel = "your browser";
+
+    if (isInApp) {
+      browser = "inapp";
+      browserLabel = isIOS ? "Safari" : "Chrome";
+    } else if (isIOS) {
+      if (/CriOS/i.test(ua)) {
+        browser = "ios-chrome";
+        browserLabel = "Chrome";
+      } else if (/FxiOS/i.test(ua)) {
+        browser = "ios-firefox";
+        browserLabel = "Firefox";
+      } else if (/EdgiOS/i.test(ua)) {
+        browser = "ios-edge";
+        browserLabel = "Edge";
+      } else if (/OPiOS/i.test(ua)) {
+        browser = "ios-opera";
+        browserLabel = "Opera";
+      } else if (/Safari/i.test(ua)) {
+        browser = "ios-safari";
+        browserLabel = "Safari";
+      }
+    } else if (isAndroid) {
+      if (/SamsungBrowser/i.test(ua)) {
+        browser = "android-samsung";
+        browserLabel = "Samsung Internet";
+      } else if (/Firefox/i.test(ua)) {
+        browser = "android-firefox";
+        browserLabel = "Firefox";
+      } else if (/EdgA/i.test(ua)) {
+        browser = "android-edge";
+        browserLabel = "Edge";
+      } else if (/OPR\//i.test(ua)) {
+        browser = "android-opera";
+        browserLabel = "Opera";
+      } else if (navigator.brave && typeof navigator.brave.isBrave === "function") {
+        browser = "android-brave";
+        browserLabel = "Brave";
+      } else if (/Chrome/i.test(ua)) {
+        browser = "android-chrome";
+        browserLabel = "Chrome";
+      }
+    }
+
+    return { isIOS, isAndroid, isInApp, browser, browserLabel };
+  }
+
+  function getInstructions(info, isFr) {
+    switch (info.browser) {
+      case "inapp":
+        return isFr
+          ? `Ouvrez cette page dans ${info.browserLabel} (menu ⋮ / ⋯ → Ouvrir dans le navigateur), puis ajoutez-la à l'écran d'accueil.`
+          : `Open this page in ${info.browserLabel} (tap ⋮ / ⋯ → Open in browser), then add it to your Home Screen.`;
+      case "ios-safari":
+        return isFr
+          ? "Appuyez sur Partager (⎋) en bas de Safari, puis sur « Sur l'écran d'accueil »."
+          : "Tap the Share button (⎋) at the bottom of Safari, then tap \"Add to Home Screen\".";
+      case "ios-chrome":
+        return isFr
+          ? "Appuyez sur Partager (⎋) en haut à droite dans Chrome, puis sur « Sur l'écran d'accueil »."
+          : "Tap the Share button (⎋) in Chrome's top-right bar, then tap \"Add to Home Screen\".";
+      case "ios-firefox":
+        return isFr
+          ? "Appuyez sur le menu (☰) → Partager, puis sur « Sur l'écran d'accueil »."
+          : "Tap the menu (☰) → Share, then tap \"Add to Home Screen\".";
+      case "ios-edge":
+        return isFr
+          ? "Appuyez sur le menu (☰) → Partager, puis sur « Sur l'écran d'accueil »."
+          : "Tap the menu (☰) → Share, then tap \"Add to Home Screen\".";
+      case "ios-opera":
+        return isFr
+          ? "Appuyez sur Partager (⎋) dans la barre d'adresse, puis sur « Sur l'écran d'accueil »."
+          : "Tap Share (⎋) in the address bar, then tap \"Add to Home Screen\".";
+      case "android-samsung":
+        return isFr
+          ? "Dans Samsung Internet, appuyez sur le menu (☰) en bas à droite → « Ajouter la page à » → « Écran d'accueil »."
+          : "In Samsung Internet, tap the menu (☰) at the bottom-right → \"Add page to\" → \"Home screen\".";
+      case "android-firefox":
+        return isFr
+          ? "Dans Firefox, appuyez sur le menu (⋮) → « Installer » (ou « Ajouter à l'écran d'accueil »)."
+          : "In Firefox, tap the menu (⋮) → \"Install\" (or \"Add to Home screen\").";
+      case "android-edge":
+        return isFr
+          ? "Dans Edge, appuyez sur le menu (☰) en bas → « Ajouter au téléphone » → « Installer »."
+          : "In Edge, tap the bottom menu (☰) → \"Add to phone\" → \"Install\".";
+      case "android-opera":
+        return isFr
+          ? "Dans Opera, appuyez sur le menu (⋮) → « Ajouter à l'écran d'accueil »."
+          : "In Opera, tap the menu (⋮) → \"Add to Home screen\".";
+      case "android-brave":
+        return isFr
+          ? "Dans Brave, appuyez sur le menu (⋮) → « Ajouter à l'écran d'accueil » ou « Installer l'appli »."
+          : "In Brave, tap the menu (⋮) → \"Add to Home screen\" or \"Install app\".";
+      case "android-chrome":
+        return isFr
+          ? "Dans Chrome, appuyez sur le menu (⋮) en haut à droite → « Ajouter à l'écran d'accueil » ou « Installer l'application »."
+          : "In Chrome, tap the menu (⋮) in the top-right → \"Add to Home screen\" or \"Install app\".";
+      default:
+        return isFr
+          ? "Ouvrez le menu de votre navigateur et sélectionnez « Ajouter à l'écran d'accueil » pour l'utiliser comme une app."
+          : "Open your browser menu and choose \"Add to Home screen\" to use Raye Community like an app.";
+    }
+  }
+
+  if (isStandalone()) return;
+  const info = detectDeviceAndBrowser();
+  if (!info) return;
+
+  try {
+    const until = Number(localStorage.getItem(DISMISS_KEY) || "0");
+    if (until > Date.now()) return;
+  } catch { /* ignore */ }
+
+  let deferredPrompt = null;
+  let installBtn = null;
+
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    deferredPrompt = e;
+    if (installBtn) {
+      installBtn.style.display = "inline-flex";
+    }
+  });
+
+  window.addEventListener("appinstalled", () => {
+    const el = document.getElementById("raye-a2hs-banner");
+    if (el) el.remove();
+  });
+
+  function mountBanner() {
+    if (document.getElementById("raye-a2hs-banner")) return;
+    if (!document.body) return;
+
+    const isFr = (navigator.language || "").toLowerCase().startsWith("fr");
+    const instructions = getInstructions(info, isFr);
+
+    const banner = document.createElement("div");
+    banner.id = "raye-a2hs-banner";
+    banner.setAttribute("role", "region");
+    banner.setAttribute("aria-label", isFr ? "Installer Raye Community" : "Install Raye Community");
+    Object.assign(banner.style, {
+      position: "fixed",
+      left: "12px",
+      right: "12px",
+      bottom: "calc(12px + env(safe-area-inset-bottom, 0px))",
+      zIndex: "2147483647",
+      background: "linear-gradient(135deg, #1b1926 0%, #14131c 100%)",
+      border: "1px solid rgba(141, 85, 255, 0.45)",
+      borderRadius: "14px",
+      padding: "12px 14px",
+      boxShadow: "0 12px 32px rgba(0, 0, 0, 0.55)",
+      color: "#f2f1f5",
+      fontFamily: "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+      display: "flex",
+      alignItems: "flex-start",
+      gap: "12px",
+    });
+
+    const icon = document.createElement("img");
+    icon.src = "/cinny/raye-logo.png";
+    icon.alt = "Raye Community";
+    Object.assign(icon.style, {
+      width: "38px",
+      height: "38px",
+      borderRadius: "10px",
+      flexShrink: "0",
+      marginTop: "2px",
+    });
+
+    const body = document.createElement("div");
+    Object.assign(body.style, {
+      flex: "1",
+      minWidth: "0",
+    });
+
+    const title = document.createElement("div");
+    title.textContent = isFr
+      ? `Installer Raye Community (${info.browserLabel})`
+      : `Add Raye Community to Home Screen (${info.browserLabel})`;
+    Object.assign(title.style, {
+      fontWeight: "700",
+      fontSize: "13.5px",
+      lineHeight: "1.3",
+      marginBottom: "4px",
+      color: "#ffffff",
+    });
+
+    const desc = document.createElement("div");
+    desc.textContent = instructions;
+    Object.assign(desc.style, {
+      fontSize: "12.5px",
+      lineHeight: "1.4",
+      color: "#c8c5d6",
+    });
+
+    const actions = document.createElement("div");
+    Object.assign(actions.style, {
+      marginTop: "8px",
+      display: "flex",
+      gap: "8px",
+      alignItems: "center",
+    });
+
+    installBtn = document.createElement("button");
+    installBtn.type = "button";
+    installBtn.textContent = isFr ? "Installer l'application" : "Install App";
+    Object.assign(installBtn.style, {
+      display: deferredPrompt ? "inline-flex" : "none",
+      alignItems: "center",
+      justifyContent: "center",
+      background: "#7b3cff",
+      color: "#ffffff",
+      border: "none",
+      borderRadius: "8px",
+      padding: "6px 12px",
+      fontSize: "12.5px",
+      fontWeight: "600",
+      cursor: "pointer",
+    });
+    installBtn.addEventListener("click", async () => {
+      if (!deferredPrompt) return;
+      deferredPrompt.prompt();
+      try {
+        await deferredPrompt.userChoice;
+      } catch { /* ignore */ }
+      deferredPrompt = null;
+      banner.remove();
+    });
+
+    actions.appendChild(installBtn);
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.textContent = "×";
+    closeBtn.setAttribute("aria-label", isFr ? "Fermer" : "Dismiss");
+    Object.assign(closeBtn.style, {
+      background: "transparent",
+      border: "none",
+      color: "#9d99b0",
+      fontSize: "20px",
+      lineHeight: "1",
+      padding: "2px 4px",
+      cursor: "pointer",
+      flexShrink: "0",
+    });
+    closeBtn.addEventListener("click", () => {
+      try {
+        localStorage.setItem(DISMISS_KEY, String(Date.now() + DISMISS_TTL_MS));
+      } catch { /* ignore */ }
+      banner.remove();
+    });
+
+    body.appendChild(title);
+    body.appendChild(desc);
+    body.appendChild(actions);
+    banner.appendChild(icon);
+    banner.appendChild(body);
+    banner.appendChild(closeBtn);
+    document.body.appendChild(banner);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", mountBanner, { once: true });
+  } else {
+    mountBanner();
+  }
+})();

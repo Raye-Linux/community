@@ -26,6 +26,12 @@ html = re.sub(r'Yet another matrix client\.?', 'The official community for Raye 
 html = re.sub(r'https://cinny\.in(?:/assets/favicon-48x48\.png)?', 'https://community.rayelinux.com/cinny/raye-logo.png', html)
 html = re.sub(r'<link\b[^>]*\brel="(?:shortcut icon|apple-touch-icon)"[^>]*>', '', html)
 html = html.replace("</head>", """<link rel="icon" href="/cinny/raye-logo.png">
+    <link rel="apple-touch-icon" href="/cinny/raye-logo.png">
+    <link rel="manifest" href="/cinny/manifest.json">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Raye Community">
+    <meta name="mobile-web-app-capable" content="yes">
     <script src="/cinny/matrix-entry.js"></script>
     </head>""")
 index.write_text(html)
@@ -35,9 +41,12 @@ if manifest.exists():
     settings = json.loads(manifest.read_text())
     settings.update(name="Raye Community", short_name="Raye Community",
                     description="The official community for Raye Linux.",
-                    start_url="/cinny/", scope="/cinny/",
+                    start_url="/cinny/", scope="/cinny/", display="standalone",
                     theme_color="#121116", background_color="#121116",
-                    icons=[{"src": "/cinny/raye-logo.png", "sizes": "any", "type": "image/png"}])
+                    icons=[
+                        {"src": "/cinny/raye-logo.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+                        {"src": "/cinny/raye-logo.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
+                    ])
     manifest.write_text(json.dumps(settings, indent=2) + "\n")
 
 # These colors are from Cinny's v4.12.8 dark theme and Raye's web/app.css.

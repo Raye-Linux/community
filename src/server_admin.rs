@@ -707,11 +707,49 @@ pub async fn set_member_roles(
         .await?;
 
     let eff_pl = compute_effective_pl(&clean_ids, &role_pl_map, lp.as_deref());
+    // Matrix propagation walks every room (hundreds of homeserver calls): it runs
+    // after the answer, so the request never times out behind the proxy while
+    // the database change is already done.
+    let bg = app.clone();
+    let ids = clean_ids.clone();
+    tokio::spawn(async move {
+        propagate_roles(&bg, &token, account_id, &ids, eff_pl, lp).await;
+        bg.hub.to(&account_id, crate::hub::Personal::Event(json!({"type": "channels_updated"})));
+        channels_updated(&bg);
+    });
 
+    Ok(Json(json!({ "ok": true, "role_ids": clean_ids, "effective_pl": eff_pl })))
+}
+
+
+/// Applies a member's roles in Matrix: power levels everywhere, invites to the
+/// private rooms they may now see (admins: all of them, as in Discord), kicks
+/// from those they may not, and lifts Matrix bans left over from an old ban.
+async fn propagate_roles(app: &Shared, token: &str, account_id: Uuid, clean_ids: &[String], eff_pl: i32, lp: Option<String>) {
+    let token = token.to_owned();
+    let banned_in_db: bool = sqlx::query_scalar("SELECT coalesce(banned_until > now(), false) FROM members WHERE account_id = $1")
+        .bind(account_id)
+        .fetch_optional(&app.db)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(false);
     if let Some(localpart) = lp {
         let uid = format!("@{localpart}:{}", app.config.matrix_domain);
         let hs = &app.config.matrix_homeserver;
-        let rooms = list_community_rooms(hs, &token).await;
+        let owner = mx_req(hs, &token, "GET", "/_matrix/client/v3/account/whoami", None)
+            .await
+            .ok()
+            .and_then(|w| w.get("user_id").and_then(Value::as_str).map(str::to_owned))
+            .unwrap_or_default();
+        // Private conversations are not channels: never touched by role changes.
+        let dms: HashSet<String> = sqlx::query_scalar::<_, String>("SELECT room_id FROM dm_rooms UNION SELECT room_id FROM group_dm_rooms")
+            .fetch_all(&app.db)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        let rooms: Vec<String> = list_community_rooms(hs, &token).await.into_iter().filter(|r| !dms.contains(r)).collect();
 
         // Load overrides to know which private rooms this member can view
         let ov_rows = sqlx::query_as::<_, (String, String, Option<bool>)>(
@@ -729,6 +767,23 @@ pub async fn set_member_roles(
 
         for rid in rooms {
             let q = pct(&rid);
+            if !banned_in_db {
+                // Only bans this server made (mirrors of a database ban): a
+                // moderator's ban through the staff bot is not ours to lift.
+                let banned_here = mx_req(hs, &token, "GET", &format!("/_matrix/client/v3/rooms/{q}/members?membership=ban"), None)
+                    .await
+                    .ok()
+                    .and_then(|m| m.get("chunk").and_then(Value::as_array).cloned())
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|ev| {
+                        ev.get("state_key").and_then(Value::as_str) == Some(uid.as_str())
+                            && ev.get("sender").and_then(Value::as_str) == Some(owner.as_str())
+                    });
+                if banned_here {
+                    let _ = mx_req(hs, &token, "POST", &format!("/_matrix/client/v3/rooms/{q}/unban"), Some(json!({"user_id": uid, "reason": "No longer banned"}))).await;
+                }
+            }
             if let Ok(mut pl) = mx_req(hs, &token, "GET", &format!("/_matrix/client/v3/rooms/{q}/state/m.room.power_levels"), None).await {
                 let users = pl.as_object_mut().and_then(|o| o.get_mut("users")).and_then(Value::as_object_mut);
                 if let Some(u_map) = users {
@@ -753,7 +808,7 @@ pub async fn set_member_roles(
                 if jr.get("join_rule").and_then(Value::as_str) != Some("public") {
                     let mut allowed = eff_pl >= 70;
                     if let Some(r_ov) = ov_view.get(&rid) {
-                        for r_id in &clean_ids {
+                        for r_id in clean_ids {
                             if r_ov.get(r_id) == Some(&true) {
                                 allowed = true;
                             }
@@ -772,7 +827,6 @@ pub async fn set_member_roles(
         }
     }
 
-    Ok(Json(json!({ "ok": true, "role_ids": clean_ids, "effective_pl": eff_pl })))
 }
 
 // --- Channel metadata, voice channels and computed permissions -----------------

@@ -31,6 +31,12 @@ pub struct Ticket {
     /// Badge ids of the account, shown next to the name.
     #[serde(default)]
     pub badges: Vec<String>,
+    /// Current Raye Account profile picture ETag, if the user has one.
+    #[serde(default)]
+    pub avatar_etag: Option<String>,
+    /// Short-lived bearer token for `GET <account_url>/v1/community/avatar`.
+    #[serde(default)]
+    pub avatar_token: Option<String>,
 }
 
 /// At most this many badges are kept from a ticket.

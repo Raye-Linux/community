@@ -2,7 +2,7 @@ use std::net::SocketAddr;
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use ed25519_dalek::VerifyingKey;
+use ed25519_dalek::{SigningKey, VerifyingKey};
 use uuid::Uuid;
 
 #[derive(Clone, Debug)]
@@ -16,6 +16,7 @@ pub struct Config {
     pub account_url: String,
     /// The public half of the key the account server signs tickets with.
     pub ticket_key: VerifyingKey,
+    pub matrix_key: Option<SigningKey>,
     /// Behind nginx, the client address is X-Real-IP. Off by default:
     /// trusting the header without a proxy lets anyone pick an address.
     pub trust_proxy: bool,
@@ -60,6 +61,15 @@ impl Config {
                 .map(|p| p.trim().parse::<Uuid>().map_err(|e| format!("RAYE_COMMUNITY_STAFF: {e}")))
                 .collect::<Result<_, _>>()?,
         };
+        let matrix_key = var("RAYE_COMMUNITY_MATRIX_SEED")
+            .map(|seed| {
+                let bytes = URL_SAFE_NO_PAD.decode(seed.trim())
+                    .map_err(|_| "RAYE_COMMUNITY_MATRIX_SEED: invalid base64url")?;
+                let bytes = bytes.try_into()
+                    .map_err(|_| "RAYE_COMMUNITY_MATRIX_SEED: expected 32 bytes")?;
+                Ok::<_, &str>(SigningKey::from_bytes(&bytes))
+            })
+            .transpose()?;
         Ok(Config {
             database_url: need("RAYE_COMMUNITY_DATABASE_URL")?,
             listen: var("RAYE_COMMUNITY_LISTEN")
@@ -72,6 +82,7 @@ impl Config {
                 .map_err(|e| format!("RAYE_COMMUNITY_TICKET_PUBKEY: {e}"))?,
             trust_proxy: matches!(var("RAYE_COMMUNITY_TRUST_PROXY").as_deref(), Some("1" | "true" | "yes")),
             staff,
+            matrix_key,
         })
     }
 }

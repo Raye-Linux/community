@@ -3,7 +3,7 @@
 
 use std::net::{IpAddr, SocketAddr};
 
-use axum::extract::{ConnectInfo, FromRequestParts, State};
+use axum::extract::{ConnectInfo, FromRequestParts, Query, State};
 use axum::http::request::Parts;
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
@@ -119,6 +119,8 @@ pub struct Viewer {
     pub role: Role,
     pub badges: Vec<String>,
     pub csrf: String,
+    pub avatar_etag: Option<String>,
+    pub avatar_token: Option<String>,
     pub muted_until: Option<OffsetDateTime>,
     pub mute_reason: Option<String>,
     pub banned_until: Option<OffsetDateTime>,
@@ -147,16 +149,30 @@ impl FromRequestParts<Shared> for Viewer {
             return Err(Error::SignedOut);
         }
         let h = hash(token);
-        type Row = (Uuid, String, String, String, Option<OffsetDateTime>, Option<String>, Option<OffsetDateTime>, Option<String>, Vec<String>);
+        type Row = (
+            Uuid,
+            String,
+            String,
+            String,
+            Option<OffsetDateTime>,
+            Option<String>,
+            Option<OffsetDateTime>,
+            Option<String>,
+            Vec<String>,
+            Option<String>,
+            Option<String>,
+        );
         let row: Option<Row> = sqlx::query_as(
-            "SELECT m.account_id, m.name, m.role, s.csrf, m.muted_until, m.mute_reason, m.banned_until, m.ban_reason, m.badges
+            "SELECT m.account_id, m.name, m.role, s.csrf, m.muted_until, m.mute_reason, m.banned_until, m.ban_reason, m.badges,
+                    m.avatar_etag,
+                    CASE WHEN s.avatar_token_expires_at > now() THEN s.avatar_token ELSE NULL END
              FROM sessions s JOIN members m ON m.account_id = s.account_id
              WHERE s.token_hash = $1 AND s.expires_at > now()",
         )
         .bind(&h)
         .fetch_optional(&app.db)
         .await?;
-        let Some((account_id, name, role, csrf, muted_until, mute_reason, banned_until, ban_reason, badges)) = row else {
+        let Some((account_id, name, role, csrf, muted_until, mute_reason, banned_until, ban_reason, badges, avatar_etag, avatar_token)) = row else {
             return Err(Error::SignedOut);
         };
         // Every write proves it comes from our own pages: a cookie alone is
@@ -173,6 +189,8 @@ impl FromRequestParts<Shared> for Viewer {
             role: Role::parse(&role).unwrap_or(Role::Member),
             badges,
             csrf,
+            avatar_etag,
+            avatar_token,
             muted_until,
             mute_reason,
             banned_until,
@@ -197,14 +215,40 @@ impl FromRequestParts<Shared> for Member {
     }
 }
 
+#[derive(Deserialize)]
+pub struct StartQuery {
+    silent: Option<String>,
+}
+
 /// `GET /auth/start`: a state only this browser holds, then the account site.
-pub async fn start(State(app): State<Shared>) -> Response {
+/// When `?silent=1` is passed, asks the account site for `prompt=none` so an
+/// already-signed-in browser session connects automatically without showing a login form.
+pub async fn start(State(app): State<Shared>, Query(q): Query<StartQuery>) -> Response {
     let state = random_token();
-    let mut res = Redirect::to(&format!("{}/account/community/ticket?state={state}", app.config.account_url)).into_response();
+    let silent = matches!(q.silent.as_deref(), Some("1" | "true"));
+    let to = if silent {
+        format!("{}/account/community/ticket?state={state}&prompt=none", app.config.account_url)
+    } else {
+        format!("{}/account/community/ticket?state={state}", app.config.account_url)
+    };
+    let mut res = Redirect::to(&to).into_response();
     // Lax: it has to come back with the top-level navigation from the account site.
     set_cookie(&app, &mut res, &cookie_name(&app, "raye_community_state"), &state, STATE_SECS, "Lax");
     res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     res
+}
+
+/// `POST /api/auth/state`: issues a fresh sign-in state cookie and returns it as
+/// JSON so the Raye Linux desktop window can ask the local Raye Account daemon
+/// for a signed ticket without opening the browser login page.
+pub async fn issue_state(State(app): State<Shared>, ClientIp(ip): ClientIp) -> Result<Response> {
+    if !app.limits.allow(&format!("signin:{ip}"), ratelimit::SIGN_IN) {
+        return Err(Error::TooFast);
+    }
+    let state = random_token();
+    let mut res = (StatusCode::OK, Json(json!({"state": state}))).into_response();
+    set_cookie(&app, &mut res, &cookie_name(&app, "raye_community_state"), &state, STATE_SECS, "Lax");
+    Ok(res)
 }
 
 #[derive(Deserialize)]
@@ -252,10 +296,14 @@ pub async fn exchange(
     // a role this server does not know counts as member.
     let from_account = t.role.as_deref().map(|r| Role::parse(r).unwrap_or(Role::Member).as_str());
     let staff = app.config.staff.contains(&t.sub);
+    let avatar_etag = t.avatar_etag.as_deref().filter(|s| !s.is_empty() && s.len() <= 64);
+    let avatar_token = t.avatar_token.as_deref().filter(|s| s.starts_with("av1.") && s.len() <= 2048);
+    let avatar_token_exp = avatar_token.map(|_| now + Duration::seconds(300));
     sqlx::query(
-        "INSERT INTO members (account_id, name, role, badges)
-              VALUES ($1, $2, coalesce($4, CASE WHEN $3 THEN 'staff' ELSE 'member' END), $5)
+        "INSERT INTO members (account_id, name, role, badges, avatar_etag)
+              VALUES ($1, $2, coalesce($4, CASE WHEN $3 THEN 'staff' ELSE 'member' END), $5, $6)
          ON CONFLICT (account_id) DO UPDATE SET name = EXCLUDED.name, last_seen_at = now(), badges = EXCLUDED.badges,
+             avatar_etag = EXCLUDED.avatar_etag,
              role = coalesce($4, CASE WHEN $3 THEN 'staff' ELSE members.role END)",
     )
     .bind(t.sub)
@@ -263,15 +311,21 @@ pub async fn exchange(
     .bind(staff)
     .bind(from_account)
     .bind(&badges)
+    .bind(avatar_etag)
     .execute(&app.db)
     .await?;
     let token = random_token();
     sqlx::query("DELETE FROM sessions WHERE expires_at < now()").execute(&app.db).await?;
-    sqlx::query("INSERT INTO sessions (token_hash, account_id, csrf, expires_at) VALUES ($1, $2, $3, $4)")
+    sqlx::query(
+        "INSERT INTO sessions (token_hash, account_id, csrf, expires_at, avatar_token, avatar_token_expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6)",
+    )
         .bind(hash(&token))
         .bind(t.sub)
         .bind(random_token())
         .bind(now + Duration::days(SESSION_DAYS))
+        .bind(avatar_token)
+        .bind(avatar_token_exp)
         .execute(&app.db)
         .await?;
     let mut res = (StatusCode::OK, Json(json!({"ok": true}))).into_response();

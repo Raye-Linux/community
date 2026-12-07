@@ -1,0 +1,30 @@
+[Unit]
+Description=Raye Community Matrix Assistant bot (@raye-assistant)
+After=network-online.target tuwunel.service
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=raye-matrix-assistant
+StateDirectoryMode=0700
+WorkingDirectory=/opt/raye/community
+Environment=RAYE_MATRIX_HOMESERVER=http://127.0.0.1:8008
+Environment=RAYE_MATRIX_DOMAIN=rayelinux.com
+Environment=RAYE_SUPPORT_DIR=/opt/raye/site/backend/raye_site
+Environment=RAYE_AI_OLLAMA_URL=http://192.168.8.226:11434
+Environment=RAYE_AI_MODEL=TechorayeAI:latest
+EnvironmentFile=-/etc/raye-community/assistant.env
+LoadCredential=matrix-jwt-seed:/etc/raye-community/matrix-jwt-seed
+LoadCredential=anthropic-api-key:/etc/raye-site/anthropic-api-key
+ExecStart=/usr/bin/python3 -E -s -B -m bots.assistant
+Restart=on-failure
+RestartSec=10s
+MemoryMax=256M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

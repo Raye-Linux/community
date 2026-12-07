@@ -67,12 +67,12 @@
     reportedBy: ["reported by {n}", "signalé par {n}"],
     error: ["Something went wrong. Try again.", "Une erreur est survenue. Réessayez."],
     forbidden: ["You can't do that.", "Vous ne pouvez pas faire ça."],
-    roles: { member: ["Member", "Membre"], moderator: ["Moderator", "Modérateur"], staff: ["Raye Team", "Raye Team"] },
+    roles: { member: ["Member", "Membre"], moderator: ["Moderator", "Modérateur"], staff: ["Raye Team", "Raye Team"], admin: ["Admin", "Admin"] },
     // The badges of the Raye account; an id not listed here is not shown.
     badges: {
       "og-tester": ["OG Tester", "Testeur de la première heure"], "beta-tester": ["Beta tester", "Testeur bêta"],
       translator: ["Translator", "Traducteur"], developer: ["Developer", "Développeur"], moderator: ["Moderator", "Modérateur"],
-      designer: ["Designer", "Designer"], "raye-team": ["Raye Team", "Équipe Raye"],
+      designer: ["Designer", "Designer"], "raye-team": ["Raye Team", "Raye Team"],
     },
   };
   const t = (k, vars) => {
@@ -81,10 +81,34 @@
     return s;
   };
   const roleName = (r) => (T.roles[r] || [r, r])[FR ? 1 : 0];
-  const badgeNodes = (list) => (list || []).filter((b) => T.badges[b]).map((b) => el("span", { class: "badge " + b }, T.badges[b][FR ? 1 : 0]));
+  // Explicit display order (highest to lowest); see docs/roles.md.
+  // Beside a name only the highest chip is shown; opening a profile shows every
+  // distinct chip in this order. Aliasing "raye-team" -> "staff" (and reusing
+  // "moderator") collapses duplicate labels between role and badges.
+  const DISPLAY_ORDER = ["admin", "staff", "moderator", "developer", "designer", "translator", "og-tester", "beta-tester"];
+  const CHIP_ALIAS = { "raye-team": "staff" };
+  const AUTHORITY_ROLES = new Set(["admin", "staff", "moderator"]);
+  function memberChips(role, badges) {
+    const held = new Set();
+    if (role && DISPLAY_ORDER.includes(role)) held.add(role);
+    for (const raw of badges || []) {
+      const id = CHIP_ALIAS[raw] || raw;
+      if (DISPLAY_ORDER.includes(id)) held.add(id);
+    }
+    return DISPLAY_ORDER.filter((id) => held.has(id));
+  }
+  function chipNode(id) {
+    if (AUTHORITY_ROLES.has(id)) return el("span", { class: "role " + id }, roleName(id));
+    return el("span", { class: "badge " + id }, T.badges[id][FR ? 1 : 0]);
+  }
+  function topChipNode(role, badges) {
+    const top = memberChips(role, badges)[0];
+    return top ? chipNode(top) : null;
+  }
   const when = (iso) => new Date(iso).toLocaleString(FR ? "fr-CA" : "en-CA", { dateStyle: "medium", timeStyle: "short" });
   const day = (iso) => new Date(iso).toLocaleDateString(FR ? "fr-CA" : "en-CA", { dateStyle: "long" });
-  const RANK = { member: 0, moderator: 1, staff: 2 };
+  // Authorization rank uses account role only — badges never grant permissions.
+  const RANK = { member: 0, moderator: 1, staff: 2, admin: 3 };
 
   // el("div", {class: "x", on: {click: f}}, "text", child)
   function el(tag, attrs, ...kids) {
@@ -139,8 +163,54 @@
   }
 
   function signedOut() {
-    const go = el("button", { on: { click: () => { location.href = "/auth/start"; } } }, t("signin"));
+    const go = el("button", {
+      on: {
+        click: () => {
+          sessionStorage.removeItem("raye_community_signed_out");
+          location.href = "/auth/start";
+        },
+      },
+    }, t("signin"));
     show(card(t("title"), t("welcome"), [go]));
+  }
+
+  function requestDesktopTicket(state) {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (ticket) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        delete window.__rayeDesktopTicket;
+        resolve(typeof ticket === "string" && ticket ? ticket : null);
+      };
+      const timer = setTimeout(() => finish(null), 5000);
+      window.__rayeDesktopTicket = finish;
+      location.href = "raye-community-auth://ticket?state=" + encodeURIComponent(state);
+    });
+  }
+
+  async function tryAutoConnect() {
+    if (sessionStorage.getItem("raye_community_signed_out") === "1") return false;
+    if (navigator.userAgent.includes("RayeCommunityDesktop")) {
+      try {
+        const res = await api("POST", "/api/auth/state");
+        const ticket = res && res.state ? await requestDesktopTicket(res.state) : null;
+        if (ticket) {
+          await api("POST", "/api/auth/ticket", { ticket });
+          return true;
+        }
+      } catch (e) { /* fall through to silent browser SSO or button */ }
+    }
+    const qs = new URLSearchParams(location.search);
+    if (qs.get("silent") === "1") {
+      history.replaceState(null, "", "/");
+      return false;
+    }
+    if (sessionStorage.getItem("raye_community_silent_tried") === "1") return false;
+    sessionStorage.setItem("raye_community_silent_tried", "1");
+    location.href = "/auth/start?silent=1";
+    return "redirected";
   }
 
   function bannedCard(me) {
@@ -151,6 +221,7 @@
   }
 
   async function signout() {
+    sessionStorage.setItem("raye_community_signed_out", "1");
     try { await api("POST", "/api/auth/signout"); } catch (e) { /* the cookie is gone either way */ }
     if (S.ws) S.ws.close();
     S.me = null;
@@ -161,12 +232,35 @@
   // fragment, which never reaches a server log. It is removed from the
   // address at once, then posted.
   async function callback() {
-    const ticket = new URLSearchParams(location.hash.slice(1)).get("ticket");
+    const params = new URLSearchParams(location.hash.slice(1));
+    const ticket = params.get("ticket");
+    const silent = params.get("silent") === "1";
+    const matrix = sessionStorage.getItem("raye_matrix_signin") === "1";
+    sessionStorage.removeItem("raye_matrix_signin");
     history.replaceState(null, "", "/");
+    if (silent && !ticket) {
+      if (matrix) {
+        location.replace("/matrix-sign-in?silent=1");
+        return;
+      }
+      return signedOut();
+    }
     show(card(t("title"), t("signingIn")));
-    if (!ticket) return signedOut();
+    if (!ticket) {
+      if (matrix) {
+        location.replace("/matrix-sign-in");
+        return;
+      }
+      return signedOut();
+    }
     try {
       await api("POST", "/api/auth/ticket", { ticket });
+      sessionStorage.removeItem("raye_community_signed_out");
+      sessionStorage.removeItem("raye_community_silent_tried");
+      if (matrix) {
+        location.replace("/matrix-sign-in?complete");
+        return;
+      }
       start();
     } catch (e) {
       show(card(t("title"), t("signinFailed"), [el("button", { on: { click: () => { location.href = "/auth/start"; } } }, t("retry"))]));
@@ -178,7 +272,12 @@
   async function start() {
     let me;
     try { me = await api("GET", "/api/me"); } catch (e) {
-      if (e.status === 401) return signedOut();
+      if (e.status === 401) {
+        const auto = await tryAutoConnect();
+        if (auto === true) return start();
+        if (auto === "redirected") return;
+        return signedOut();
+      }
       return show(card(t("title"), t("error"), [el("button", { on: { click: start } }, t("retry"))]));
     }
     S.me = me;
@@ -221,7 +320,7 @@
         el("div", { class: "brand" }, el("img", { src: "/static/logo.png", alt: "" }), el("strong", {}, t("title")), el("span", { class: "beta" }, t("beta"))),
         el("div", { class: "side-scroll" }, el("h2", {}, t("channels")), $.chans, el("h2", {}, t("friends")), $.friends),
         el("div", { class: "me" }, el("span", { class: "dot on" }), el("span", { class: "who" }, S.me.name),
-          S.me.role !== "member" ? el("span", { class: "role " + S.me.role }, roleName(S.me.role)) : null,
+          topChipNode(S.me.role, S.me.badges),
           el("button", { class: "quiet", on: { click: signout } }, t("signout")))),
       el("section", { class: "main" },
         el("header", { class: "head" }, $.title, $.topic, el("div", { class: "tools" }, tools)),
@@ -339,8 +438,7 @@
     return el("article", { class: "msg", "data-id": m.id },
       el("div", { class: "meta" },
         el("button", { class: "author", on: { click: () => userCard(m.author.id) } }, m.author.name),
-        m.author.role !== "member" ? el("span", { class: "role " + m.author.role }, roleName(m.author.role)) : null,
-        ...badgeNodes(m.author.badges),
+        topChipNode(m.author.role, m.author.badges),
         el("time", { datetime: m.created_at }, when(m.created_at))),
       el("p", { class: "body" }, m.body),
       actions.length ? el("div", { class: "actions" }, actions) : null);
@@ -472,9 +570,14 @@
     let u;
     try { u = await api("GET", "/api/users/" + id); } catch (e) { return flash(errorText(e), true); }
     const out = el("p", { class: "sub" });
+    const chips = memberChips(u.role, u.badges);
+    const subParts = [];
+    if (!chips.length) subParts.push(roleName(u.role));
+    subParts.push(t("memberSince", { d: day(u.member_since) }));
+    if (u.online !== undefined) subParts.push(u.online ? t("online") : t("offline"));
     const kids = [el("h2", {}, u.name),
-      (u.badges || []).length ? el("p", { class: "badges" }, ...badgeNodes(u.badges)) : null,
-      el("p", { class: "sub" }, roleName(u.role) + " · " + t("memberSince", { d: day(u.member_since) }) + (u.online !== undefined ? " · " + (u.online ? t("online") : t("offline")) : ""))];
+      chips.length ? el("p", { class: "badges" }, ...chips.map(chipNode)) : null,
+      el("p", { class: "sub" }, subParts.join(" · "))];
     const fr = el("div", { class: "row" });
     const friendAct = async (fn) => { try { await fn(); out.textContent = t("done"); } catch (e) { out.textContent = errorText(e); } refreshFriends(); };
     if (u.friend === "none") fr.append(el("button", { on: { click: () => friendAct(() => api("POST", "/api/friends/requests", { to: u.id })) } }, t("addFriend")));

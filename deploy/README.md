@@ -1,39 +1,49 @@
-# Putting Raye Community online
+# Putting Raye Community (Matrix) online
 
-Nothing here is applied anywhere yet. What it takes:
+Complete production deployment and Discord cutover guide for Raye Community on Matrix.
 
-1. **A machine.** A small VM is enough (1 vCPU, 1 GB, 8 GB disk): the
-   server is one binary, about 4 MB in release, and keeps everything in
-   PostgreSQL. PostgreSQL 17 on the same VM, or a database on an existing
-   server reached over its Unix socket or the LAN.
-2. **The database.** `setup-db.sql` as postgres, then (local socket)
-   `local raye_community raye_community peer` in `pg_hba.conf`.
-3. **The key pair.** `raye-community keygen` prints two lines:
-   `RAYE_COMMUNITY_TICKET_PUBKEY` goes in this server's env,
-   `RAYE_ACCOUNT_COMMUNITY_KEY` goes in the account server's env with
-   `RAYE_ACCOUNT_COMMUNITY_URL=https://community.rayelinux.com`, then the
-   account server is restarted. Until both are set, the account site answers
-   404 on `/account/community/ticket` and nobody can sign in.
-4. **The server.** `cargo build --release --locked`, copy
-   `target/release/raye-community` to `/usr/local/bin/`,
-   `useradd --system --no-create-home raye-community`,
-   `server.env.example` to `/etc/raye-community/server.env` (0600), filled
-   in, `raye-community.service` to `/etc/systemd/system/`, then
-   `systemctl enable --now raye-community`. Check:
-   `curl -s http://127.0.0.1:8790/healthz` answers `ok`.
-5. **The front.** `nginx-community.conf` on the reverse proxy with BACKEND
-   replaced, a firewall rule that lets only the proxy reach port 8790, and
-   the public name: in the lab, a rule `community.rayelinux.com` in the
-   Cloudflare tunnel to nginx and a proxied CNAME to the tunnel. WebSockets
-   pass through the tunnel as they are.
-6. **Staff.** Roles come from the Raye account, in the sign-in ticket: staff
-   is given on the account server (`raye-account-server role set <email>
-   staff`), moderators from its admin panel, and Raye Community takes the
-   role at each sign-in. `RAYE_COMMUNITY_STAFF` is only read for tickets of
-   an account server older than roles; leave it empty once both are updated.
-7. **Backups.** Messages, reports and the moderation log live only in this
-   database: add it to the nightly database dump.
+## Architecture
 
-The desktop window (`app/`, package `raye-community`) opens
-`https://community.rayelinux.com` and `https://account.rayelinux.com`; for
-another address, start it with `-- --url=<community> --account=<account>`.
+- **Homeserver (`prod-01`):** `tuwunel.service` on `192.168.8.201:8008` (`server_name = "rayelinux.com"`, federation disabled, EdDSA JWT login enabled, local presence enabled, 32 MiB media limit). See `deploy/tuwunel.toml.example`.
+- **Auth & SSO bridge (`prod-01`):** `raye-community.service` on `192.168.8.201:8790` — exchanges Raye Account tickets (`rc1.*`, including desktop D-Bus silent login and browser `prompt=none` silent SSO), issues short-lived Matrix JWTs (`POST /api/matrix/token`), passes short-lived Raye Account avatar tokens (`av1.*`) for automatic Matrix avatar sync, and exposes `GET /api/stats`.
+- **Account server (`data-01`):** `raye-account-server` — issues `POST /v1/community/ticket` (desktop auto-connect), `GET /account/community/ticket?prompt=none` (browser silent SSO), and `GET /v1/community/avatar` (CORS-scoped Raye Account profile picture handoff).
+- **Web client (`infra-01`):** Branded Cinny v4.12.8 built with `deploy/build-cinny.sh` and served at `/srv/raye-matrix/cinny/` via `deploy/nginx-matrix.conf` (E2EE via `matrix-sdk-crypto-wasm`, image uploads, encrypted DMs, Discord-style status/presence picker, Raye Night theme, clean sign-out handoff).
+- **Bots (`prod-01`):**
+  - `raye-matrix-assistant.service` (`@raye-assistant:rayelinux.com`): AI support assistant in `#help`, threads, `@mentions`, replies, and DMs (Claude primary + Ollama fallback, `support_facts.md` + `support_kb.json`).
+  - `raye-matrix-staff.service` (`@raye-staff:rayelinux.com`): private support tickets (`!ticket`, `!claim`, `!priority`, `!close` with Markdown transcripts in `#ticket-logs`, `!reopen`, `!tickets`), full moderation (`!warn`, `!mute`, `!kick`, `!ban`, `!purge`, `!lock`/`!unlock`, `!announce`, `!whois`, `!sync-roles`), timed auto-unmute/unban, and `#server-logs` / `#bot-actions` audit logging.
+  - `raye-matrix-sync.timer`: reconciles Raye Account roles, badges, mutes, bans, and private beta/team room memberships every 5 minutes.
+
+## Deployment steps
+
+1. **Account server (`data-01`):** Build and deploy `raye-account-server` with `/v1/community/ticket`, `prompt=none`, and `/v1/community/avatar`.
+2. **Community bridge (`prod-01`):**
+   - `cargo build --release --locked` and install to `/opt/raye/community/raye-community`.
+   - Copy `tools/` and `bots/` to `/opt/raye/community/`.
+   - Ensure `/etc/raye-community/server.env` has `RAYE_COMMUNITY_MATRIX_SEED` (matching Tuwunel's EdDSA public key).
+   - Restart `raye-community.service` (runs migrations `0003_matrix.sql` and `0004_avatar.sql` automatically).
+3. **Tuwunel (`prod-01`):**
+   - Update `/etc/tuwunel/tuwunel.toml` from `deploy/tuwunel.toml.example` (ensure `max_request_size = "32 MiB"`, `[global.presence]` `allow_local = true`, and `well_known.client = "https://community.rayelinux.com"`).
+   - Reload/restart `tuwunel.service`.
+4. **Provision spaces, rooms, bots, and seed messages (`prod-01`):**
+   - Log in the provisioning admin, `@raye-staff:rayelinux.com`, and `@raye-assistant:rayelinux.com` via JWT.
+   - Run:
+     ```sh
+     RAYE_MATRIX_ADMIN_TOKEN=... python3 /opt/raye/community/tools/matrix-rooms.py provision \
+       --homeserver http://127.0.0.1:8008 --domain rayelinux.com \
+       --staff-bot @raye-staff:rayelinux.com --assistant-bot @raye-assistant:rayelinux.com
+     RAYE_MATRIX_ADMIN_TOKEN=... python3 /opt/raye/community/tools/matrix-rooms.py seed \
+       --homeserver http://127.0.0.1:8008 --domain rayelinux.com \
+       --roadmap-json /opt/raye/site/tools/roadmap.json
+     ```
+5. **Cinny & Nginx (`infra-01`):**
+   - Build Cinny on `claude` (`sh deploy/build-cinny.sh /tmp/cinny-dist`) and deploy `/tmp/cinny-dist` to `/srv/raye-matrix/cinny/` on `infra-01`.
+   - Include `deploy/nginx-matrix.conf` in `/etc/nginx/sites-enabled/raye-community` and `deploy/nginx-matrix-discovery.conf` in `/etc/nginx/sites-enabled/rayelinux`.
+   - `nginx -t && systemctl reload nginx`.
+6. **Bots & Sync timer (`prod-01`):**
+   - Install `deploy/raye-matrix-assistant.service`, `deploy/raye-matrix-staff.service`, `deploy/raye-matrix-sync.service`, and `deploy/raye-matrix-sync.timer` to `/etc/systemd/system/`.
+   - Enable and start them (`systemctl enable --now raye-matrix-assistant raye-matrix-staff raye-matrix-sync.timer`).
+7. **Desktop package (`raye-community`):**
+   - Build and publish `raye-community` package with `raye-community-window` + updated `app/raye-community.qml` (tray, notifications, Qt6 load handling, and `org.raye.account` silent auto-connect).
+8. **Replace Discord:**
+   - Merge the `website` cutover branch (`feat/replace-discord-with-matrix`) so `rayelinux.com` points Community links, live member counters, and AI support referrals to `https://community.rayelinux.com`.
+   - Post the migration announcement in Discord `#announcements`, lock Discord channels read-only, and disable `raye-discord-ai.service` once everyone has moved.

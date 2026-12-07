@@ -42,6 +42,15 @@ fn with_db(url: &str, name: &str) -> String {
 }
 
 pub async fn app_with(staff: Vec<Uuid>) -> Option<App> {
+    build(staff, None).await
+}
+
+/// The same, with a Matrix signing key, so the token route is mounted.
+pub async fn app_matrix() -> Option<App> {
+    build(vec![], Some(SigningKey::from_bytes(&[9u8; 32]))).await
+}
+
+async fn build(staff: Vec<Uuid>, matrix_key: Option<SigningKey>) -> Option<App> {
     let Ok(admin_url) = std::env::var("RAYE_COMMUNITY_TEST_DB") else {
         eprintln!("RAYE_COMMUNITY_TEST_DB is not set, skipping");
         return None;
@@ -58,6 +67,7 @@ pub async fn app_with(staff: Vec<Uuid>) -> Option<App> {
         account_url: ACCOUNT.into(),
         ticket_key: key().verifying_key(),
         trust_proxy: false,
+        matrix_key,
         staff,
     };
     let state = AppState::new(pool.clone(), config);

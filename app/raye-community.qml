@@ -1,5 +1,5 @@
 // Raye Community on the desktop: the chat page in its own window, with its
-// own saved sign-in. Run by the Qt QML runtime from the Start entry.
+// own saved sign-in. Loaded by the desktop launcher.
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -13,7 +13,7 @@ ApplicationWindow {
     height: 720
     minimumWidth: 420
     minimumHeight: 360
-    visible: true
+    visible: !Qt.application.arguments.includes("--background") || !desktop.hasTray()
     title: "Raye Community"
     color: "#111114"
 
@@ -21,18 +21,100 @@ ApplicationWindow {
     readonly property string account: Nav.setting(Qt.application.arguments, "account", "https://account.rayelinux.com")
     readonly property var allowed: [home, account]
     property bool failed: false
+    property var notifications: ({})
+    property var rayeAccount: null
+    property bool awaitingDesktopTicket: false
+
+    function deliverDesktopTicket(ticket) {
+        if (!win.awaitingDesktopTicket)
+            return;
+        win.awaitingDesktopTicket = false;
+        const js = "window.__rayeDesktopTicket && window.__rayeDesktopTicket(" + JSON.stringify(ticket || "") + ");";
+        view.runJavaScript(js);
+    }
+
+    function initRayeAccountBridge() {
+        try {
+            const bridge = Qt.createQmlObject(
+                'import QtQuick\n' +
+                'import org.raye.account\n' +
+                'QtObject {\n' +
+                '  readonly property bool signedIn: RayeAccount.signedIn\n' +
+                '  signal ticketReady(string ticket)\n' +
+                '  function request(state) { RayeAccount.requestCommunityTicket(state); }\n' +
+                '  property var conn: Connections {\n' +
+                '    target: RayeAccount\n' +
+                '    function onCommunityTicketReady(t) { ticketReady(t); }\n' +
+                '  }\n' +
+                '}',
+                win,
+                "rayeAccountBridge"
+            );
+            bridge.ticketReady.connect(function(ticket) {
+                win.deliverDesktopTicket(ticket);
+            });
+            win.rayeAccount = bridge;
+        } catch (e) {
+            win.rayeAccount = null;
+        }
+    }
+
+    function reveal() {
+        showNormal();
+        raise();
+        requestActivate();
+    }
+
+    onClosing: function (event) {
+        if (desktop.hasTray()) {
+            event.accepted = false;
+            hide();
+        } else {
+            Qt.quit();
+        }
+    }
+
+    Connections {
+        target: desktop
+        function onShowWindow() { win.reveal(); }
+        function onNotificationClicked(id) {
+            const notification = win.notifications[id];
+            if (!notification)
+                return;
+            win.reveal();
+            notification.click();
+        }
+        function onNotificationClosed(id) {
+            const notification = win.notifications[id];
+            if (notification) {
+                delete win.notifications[id];
+                notification.close();
+            }
+        }
+    }
     readonly property bool fr: Qt.locale().name.substring(0, 2) === "fr"
 
     // Disk-based only once it has a name: switched here, before the first
     // page, so the sign-in is saved and survives a restart.
     Component.onCompleted: {
         profile.offTheRecord = false;
-        view.url = win.home;
+        if (profile.httpUserAgent.indexOf("RayeCommunityDesktop") === -1)
+            profile.httpUserAgent = profile.httpUserAgent + " RayeCommunityDesktop";
+        win.initRayeAccountBridge();
+        const notifications = profile.queryPermission(win.home, WebEnginePermission.Notifications);
+        if (notifications.state === WebEnginePermission.Ask)
+            notifications.grant();
+        view.url = win.home + "/cinny/";
     }
 
     Shortcut {
-        sequences: [StandardKey.Quit, "Ctrl+W"]
+        sequence: StandardKey.Quit
         onActivated: Qt.quit()
+    }
+
+    Shortcut {
+        sequence: "Ctrl+W"
+        onActivated: win.close()
     }
 
     // Its own saved sign-in, apart from any browser.
@@ -41,6 +123,26 @@ ApplicationWindow {
         storageName: "raye-community"
         persistentCookiesPolicy: WebEngineProfile.ForcePersistentCookies
         httpCacheType: WebEngineProfile.DiskHttpCache
+
+        onPresentNotification: function (notification) {
+            if (Nav.origin(notification.origin) !== Nav.origin(win.home)) {
+                notification.close();
+                return;
+            }
+            const id = desktop.notify(notification.title, notification.message);
+            if (!id) {
+                notification.close();
+                return;
+            }
+            win.notifications[id] = notification;
+            notification.closed.connect(function () {
+                if (win.notifications[id]) {
+                    delete win.notifications[id];
+                    desktop.closeNotification(id);
+                }
+            });
+            notification.show();
+        }
     }
 
     WebEngineView {
@@ -57,6 +159,19 @@ ApplicationWindow {
         onNavigationRequested: function (request) {
             if (!request.isMainFrame)
                 return;
+            var urlStr = String(request.url);
+            if (urlStr.indexOf("raye-community-auth://ticket?") === 0) {
+                request.action = WebEngineNavigationRequest.IgnoreRequest;
+                var m = /[?&]state=([A-Za-z0-9_-]{16,128})/.exec(urlStr);
+                if (m && win.rayeAccount && win.rayeAccount.signedIn) {
+                    win.awaitingDesktopTicket = true;
+                    win.rayeAccount.request(decodeURIComponent(m[1]));
+                } else {
+                    win.awaitingDesktopTicket = true;
+                    win.deliverDesktopTicket("");
+                }
+                return;
+            }
             var where = Nav.decide(request.url, win.allowed);
             if (where === "stay")
                 return;
@@ -69,16 +184,19 @@ ApplicationWindow {
                 Qt.openUrlExternally(request.requestedUrl);
         }
         onPermissionRequested: function (permission) {
-            permission.deny();
+            if (permission.permissionType === WebEnginePermission.Notifications
+                    && Nav.origin(permission.origin) === Nav.origin(win.home))
+                permission.grant();
+            else
+                permission.deny();
         }
         onLoadingChanged: function (info) {
-            if (info.status === WebEngineView.Load && info.errorDomain !== WebEngineView.NoErrorDomain) {
-                var clientHttp = info.errorDomain === WebEngineLoadingInfo.HttpsStatusCodeDomain
-                    && info.errorcode >= 400 && info.errorcode < 500;
-                win.failed = !clientHttp;
-            } else if (info.status === WebEngineView.LoadSucceededStatus) {
+            if (info.status === WebEngineLoadingInfo.LoadFailedStatus
+                    && info.errorDomain !== WebEngineLoadingInfo.NoErrorDomain
+                    && !(info.errorDomain === WebEngineLoadingInfo.HttpStatusCodeDomain && info.errorCode >= 400 && info.errorCode < 500))
+                win.failed = true;
+            else if (info.status === WebEngineLoadingInfo.LoadSucceededStatus)
                 win.failed = false;
-            }
         }
         onTitleChanged: win.title = title ? title : "Raye Community"
     }
@@ -104,7 +222,7 @@ ApplicationWindow {
             Button {
                 Layout.alignment: Qt.AlignHCenter
                 text: win.fr ? "Réessayer" : "Try again"
-                onClicked: { win.failed = false; view.url = win.home; view.reload(); }
+                onClicked: { win.failed = false; view.url = win.home + "/cinny/"; view.reload(); }
             }
         }
     }

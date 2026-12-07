@@ -7,6 +7,7 @@ pub mod config;
 pub mod error;
 pub mod friends;
 pub mod hub;
+mod matrix;
 pub mod moderation;
 pub mod ratelimit;
 pub mod text;
@@ -67,10 +68,16 @@ pub fn router(state: Shared) -> Router {
     let h = |name: &'static str, v: &'static str| {
         SetResponseHeaderLayer::overriding(header::HeaderName::from_static(name), HeaderValue::from_static(v))
     };
-    Router::new()
+    let mut routes = Router::new();
+    if state.config.matrix_key.is_some() {
+        routes = routes.route("/api/matrix/token", post(matrix::token));
+    }
+    routes
+        .route("/api/auth/state", post(auth::issue_state))
         .route("/api/auth/ticket", post(auth::exchange))
         .route("/api/auth/signout", post(auth::signout))
         .route("/api/me", get(auth::me))
+        .route("/api/stats", get(matrix::stats))
         .route("/api/ws", get(ws::upgrade))
         .route("/api/channels", get(chat::channels).post(chat::create_channel))
         .route("/api/channels/{id}/messages", get(chat::history).post(chat::post_message))

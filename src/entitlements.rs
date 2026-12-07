@@ -335,6 +335,27 @@ pub async fn mine(State(app): State<Shared>, Member(v): Member) -> Result<Json<V
     })))
 }
 
+/// `GET /api/plans`: what each plan includes, for the Raye Plus page. Prices are
+/// display values (`RAYE_COMMUNITY_PLUS_PRICES`, e.g. "CAD 4.99/month,CAD 49.99/year");
+/// nothing can be bought yet.
+pub async fn plans(Member(_): Member) -> Json<Value> {
+    let p = policy();
+    let prices: Vec<String> = std::env::var("RAYE_COMMUNITY_PLUS_PRICES")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| s.split(',').map(|x| x.trim().to_owned()).collect())
+        .unwrap_or_else(|| vec!["CAD 4.99/month".into(), "CAD 49.99/year".into()]);
+    Json(json!({
+        "free": p.free,
+        "plus": p.plus,
+        "plus_prices": prices,
+        "purchase": "unavailable",
+        "spark_levels": p.spark_levels,
+        "spark_cooldown_days": p.spark_cooldown.whole_days(),
+        "plus_milestones": PLUS_MILESTONES,
+    }))
+}
+
 /// `GET /api/badges`: the catalog.
 pub async fn catalog(State(app): State<Shared>, Member(_): Member) -> Result<Json<Value>> {
     let rows: Vec<(String, String, String, bool, bool, i32)> =

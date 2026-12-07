@@ -131,6 +131,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/me/badges/{badge}", put(entitlements::set_display))
         .route("/api/me/sparks", get(entitlements::my_sparks))
         .route("/api/badges", get(entitlements::catalog))
+        .route("/api/plans", get(entitlements::plans))
         .route("/api/badges/by-mxid/{mxid}", get(entitlements::of_mxid))
         .route("/api/users/{id}/badges", get(entitlements::of_user))
         .route("/api/sparks", post(entitlements::give))

@@ -212,7 +212,7 @@ pub async fn mod_log(State(app): State<Shared>, Member(v): Member, Query(p): Que
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT l.id, l.actor_id, a.name, l.action, l.target_account, t.name, l.target_message, l.reason, l.details, l.created_at
          FROM mod_log l LEFT JOIN members a ON a.account_id = l.actor_id LEFT JOIN members t ON t.account_id = l.target_account
-         WHERE ($1::bigint IS NULL OR l.id < $1) ORDER BY l.id DESC LIMIT 100",
+         WHERE l.scope = 'community' AND ($1::bigint IS NULL OR l.id < $1) ORDER BY l.id DESC LIMIT 100",
     )
     .bind(p.before)
     .fetch_all(&app.db)

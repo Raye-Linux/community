@@ -245,7 +245,13 @@ fn default_severity() -> String { "normal".into() }
 
 pub async fn create_case(State(app): State<Shared>, Member(v): Member, Json(req): Json<CaseRequest>) -> Result<Json<Value>> {
     require(&app, &v, if req.scope == "platform" { PlatformRole::TrustSafety } else { PlatformRole::None }).await?;
-    if req.scope == "community" && req.community_id.is_none() { return Err(Error::Bad("community_id")); }
+    if req.scope == "community" {
+        let community = req.community_id.as_deref().ok_or(Error::Bad("community_id"))?;
+        let cr = community_role(&app, community, v.account_id).await?;
+        if !matches!(cr.as_str(), "owner" | "admin" | "moderator") { return Err(Error::Forbidden); }
+    } else if req.scope != "platform" {
+        return Err(Error::Bad("scope"));
+    }
     if !["low", "normal", "high", "critical"].contains(&req.severity.as_str()) { return Err(Error::Bad("severity")); }
     let reason = audit_reason(&req.reason)?;
     let id = Uuid::new_v4();

@@ -550,24 +550,6 @@ def sync(matrix, lock_session, only_localpart=None):
         for r_alias, _r_name, _r_topic, r_vis, _r_pl, r_access in rooms:
             targets.append((r_alias, r_vis, r_access))
 
-    # Read current power levels from #general so roles promoted directly in Matrix
-    # (and synced across rooms by @raye-staff) are preserved and also grant private access.
-    general_users = {}
-    general_room = matrix.find("general")
-    if general_room and general_room in joined:
-        try:
-            general_users = dict(matrix.state(general_room, "m.room.power_levels").get("users") or {})
-        except RuntimeError:
-            general_users = {}
-
-    for user, level in list(desired_pl.items()):
-        rec = member_meta[user]
-        if rec["banned"] or rec["muted"]:
-            continue
-        cur_pl = int(general_users.get(user, 0) or 0)
-        if cur_pl > level and cur_pl < 100:
-            desired_pl[user] = cur_pl
-
     for alias, vis, access_group in targets:
         room = matrix.find(alias)
         if room is None or room not in joined:
@@ -596,17 +578,6 @@ def sync(matrix, lock_session, only_localpart=None):
             allowed = True
             if vis == "private" and access_group:
                 allowed = has_private_access(access_group, rec["role"], rec["badges"], banned=rec["banned"])
-                if not allowed and not rec["muted"]:
-                    if level >= 70:
-                        allowed = True
-                    elif level >= 50 and access_group in ("mod", "team", "dev-mod", "beta"):
-                        allowed = True
-                    elif level >= 40 and access_group in ("team", "dev-mod", "beta", "beta-dev"):
-                        allowed = True
-                    elif level >= 25 and access_group == "team":
-                        allowed = True
-                    elif level >= 10 and access_group == "beta":
-                        allowed = True
                 if allowed and user not in members:
                     matrix.invite(room, user)
                 elif not allowed:

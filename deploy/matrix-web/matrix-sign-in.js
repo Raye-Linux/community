@@ -26,6 +26,18 @@ if (statusLine && !new URLSearchParams(location.search).has("complete")) {
   statusLine.textContent = L.prompt;
 }
 
+async function dropStoresOfOtherDevice(userId, deviceId) {
+  if (localStorage.getItem("cinny_user_id") === userId && localStorage.getItem("cinny_device_id") === deviceId) return;
+  if (typeof indexedDB === "undefined" || !indexedDB.databases) return;
+  const stale = (await indexedDB.databases())
+    .map((db) => db.name)
+    .filter((name) => name && (name.startsWith("matrix-js-sdk:") || name === "crypto-store" || name === "web-sync-store"));
+  await Promise.all(stale.map((name) => new Promise((done) => {
+    const req = indexedDB.deleteDatabase(name);
+    req.onsuccess = req.onerror = req.onblocked = () => done();
+  })));
+}
+
 async function json(path, method = "GET", body, headers = {}) {
   const response = await fetch(path, {
     method,
@@ -158,6 +170,10 @@ async function completeSignIn() {
       }));
     } catch { /* ignore storage quota */ }
 
+    // Every JWT login is a new Matrix device: the encryption store of the
+    // previous device must go, or Cinny fails with "the account in the store
+    // doesn't match the account in the constructor".
+    await dropStoresOfOtherDevice(session.user_id, session.device_id);
     // Cinny 4.12.8 setFallbackSession uses these four keys.
     localStorage.setItem("cinny_access_token", session.access_token);
     localStorage.setItem("cinny_device_id", session.device_id);

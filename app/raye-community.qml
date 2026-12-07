@@ -65,12 +65,26 @@ ApplicationWindow {
         requestActivate();
     }
 
+    // Leave any voice call cleanly (topology hand-over) before quitting.
+    function quitApp() {
+        quitFallback.start();
+        view.runJavaScript("window.rayeVoiceLeave && window.rayeVoiceLeave(); true", function () { Qt.quit(); });
+    }
+
+    Timer {
+        id: quitFallback
+        interval: 1500
+        onTriggered: Qt.quit()
+    }
+
+    // With a tray the window only hides: a call keeps running, as in Discord.
     onClosing: function (event) {
         if (desktop.hasTray()) {
             event.accepted = false;
             hide();
         } else {
-            Qt.quit();
+            event.accepted = false;
+            quitApp();
         }
     }
 
@@ -109,7 +123,7 @@ ApplicationWindow {
 
     Shortcut {
         sequence: StandardKey.Quit
-        onActivated: Qt.quit()
+        onActivated: win.quitApp()
     }
 
     Shortcut {

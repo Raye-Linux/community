@@ -530,6 +530,11 @@ def exercise(client, cookies, ticket_key, database, work, token, env):
     run_rooms("sync", env)
     check_grant(client, token, room, user, None)
     send(client, member_token, room, "Banned staff is refused", allowed=False)
+    # Unbanned in the database: the next sync lifts the Matrix ban it made.
+    set_role("staff")
+    run_rooms("sync", env)
+    join(client, member_token, room)
+    send(client, member_token, room, "Unbanned staff can post again", allowed=True)
     check_failed_welcome_join(client, cookies, ticket_key, work, rooms)
 
 

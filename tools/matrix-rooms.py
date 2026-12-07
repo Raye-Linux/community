@@ -411,6 +411,23 @@ class Matrix:
         except RuntimeError:
             pass
 
+    def unban(self, room, user_id, reason="No longer banned"):
+        path = "/rooms/" + urllib.parse.quote(room, safe="") + "/unban"
+        try:
+            self.call("POST", path, {"user_id": user_id, "reason": reason})
+        except RuntimeError:
+            pass
+
+    def banned_by_sync(self, room):
+        """Users this provisioning account banned here (mirrors of database bans).
+        Bans by moderators through the staff bot are theirs to lift, never ours."""
+        path = "/rooms/" + urllib.parse.quote(room, safe="") + "/members?membership=ban"
+        try:
+            return {ev["state_key"] for ev in self.call("GET", path).get("chunk", [])
+                    if ev.get("sender") == self.owner}
+        except (RuntimeError, KeyError):
+            return set()
+
     def ban(self, room, user_id, reason="Banned from Raye Community"):
         path = "/rooms/" + urllib.parse.quote(room, safe="") + "/ban"
         try:
@@ -653,6 +670,7 @@ def sync(matrix, lock_session, only_localpart=None):
         room_path = "/rooms/" + urllib.parse.quote(room, safe="")
         members = matrix.call("GET", room_path + "/joined_members")["joined"]
         room_ov = channel_view_overrides.get(room, {})
+        banned_here = matrix.banned_by_sync(room)
 
         # Reconcile bans, private room invites/kicks, and staff/role power levels.
         for user, level in desired_pl.items():
@@ -664,6 +682,8 @@ def sync(matrix, lock_session, only_localpart=None):
                     matrix.ban(room, user)
                 users.pop(user, None)
                 continue
+            if user in banned_here:
+                matrix.unban(room, user)
             allowed = True
             if vis == "private" and access_group:
                 allowed = (
@@ -699,15 +719,17 @@ def sync(matrix, lock_session, only_localpart=None):
                 pass
 
     # Also keep custom channels created via Server Settings synced with dynamic_tags & global roles
+    # Private conversations (1-on-1 and group DMs) are never reconciled as channels.
     dm_room_ids = set()
-    try:
-        dm_raw = subprocess.check_output(
-            [*psql_args(), "-c", "SELECT coalesce(json_agg(room_id), '[]'::json) FROM dm_rooms"],
-            text=True, stderr=subprocess.DEVNULL,
-        )
-        dm_room_ids = set(json.loads(dm_raw))
-    except Exception:
-        pass
+    for table in ("dm_rooms", "group_dm_rooms"):
+        try:
+            dm_raw = subprocess.check_output(
+                [*psql_args(), "-c", f"SELECT coalesce(json_agg(room_id), '[]'::json) FROM {table}"],
+                text=True, stderr=subprocess.DEVNULL,
+            )
+            dm_room_ids |= set(json.loads(dm_raw))
+        except Exception:
+            pass
 
     for room in sorted(joined - seen_rooms - dm_room_ids):
         try:
@@ -723,6 +745,7 @@ def sync(matrix, lock_session, only_localpart=None):
             room_path = "/rooms/" + urllib.parse.quote(room, safe="")
             members = matrix.call("GET", room_path + "/joined_members")["joined"]
             room_ov = channel_view_overrides.get(room, {})
+            banned_here = matrix.banned_by_sync(room)
             for user, level in desired_pl.items():
                 if user == matrix.owner:
                     continue
@@ -732,6 +755,8 @@ def sync(matrix, lock_session, only_localpart=None):
                         matrix.ban(room, user)
                     users.pop(user, None)
                     continue
+                if user in banned_here:
+                    matrix.unban(room, user)
                 if is_priv:
                     allowed = level >= 70 or any(room_ov.get(r) is True for r in rec["explicit_roles"])
                     if allowed and user not in members:

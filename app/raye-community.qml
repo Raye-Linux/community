@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Window
+import QtCore
 import QtWebEngine
 import "navigation.js" as Nav
 
@@ -136,6 +137,15 @@ ApplicationWindow {
         id: profile
         storageName: "raye-community"
         persistentCookiesPolicy: WebEngineProfile.ForcePersistentCookies
+        // Attachments are saved like any download, then shown in the file manager.
+        downloadPath: StandardPaths.writableLocation(StandardPaths.DownloadLocation).toString().replace("file://", "")
+        onDownloadRequested: function (download) {
+            download.accept();
+        }
+        onDownloadFinished: function (download) {
+            if (download.state === WebEngineDownloadRequest.DownloadCompleted)
+                Qt.openUrlExternally("file://" + download.downloadDirectory);
+        }
         httpCacheType: WebEngineProfile.DiskHttpCache
 
         onPresentNotification: function (notification) {

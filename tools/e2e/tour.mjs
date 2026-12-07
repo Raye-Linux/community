@@ -228,6 +228,17 @@ try {
     await shot(m, 'server-menu-member');
     await m.context.close();
   });
+  await step('raye-plus', async () => {
+    const m = await client(browser, u1);
+    await m.page.click('[data-testid=server-header]');
+    await shot(m, 'spark-menu');
+    await m.page.keyboard.press('Escape');
+    await fresh(m);
+    await m.page.click('[data-testid=open-settings]');
+    await m.page.getByText('Raye Plus', { exact: true }).first().click();
+    await shot(m, 'raye-plus');
+    await m.context.close();
+  });
   await step('light', async () => {
     const m = await client(browser, u1, { theme: 'light-theme' });
     await shot(m, 'light');

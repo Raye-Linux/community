@@ -2730,10 +2730,10 @@ index 0000000..7c27a7d
 +}
 diff --git a/src/app/features/raye-voice/ServerAdmin.tsx b/src/app/features/raye-voice/ServerAdmin.tsx
 new file mode 100644
-index 0000000..814c1b8
+index 0000000..d9a43c7
 --- /dev/null
 +++ b/src/app/features/raye-voice/ServerAdmin.tsx
-@@ -0,0 +1,1673 @@
+@@ -0,0 +1,1803 @@
 +import React, { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 +import FocusTrap from 'focus-trap-react';
 +import {
@@ -2766,6 +2766,7 @@ index 0000000..814c1b8
 +import { ChannelMeta, feedAtom, refreshMeta } from './feed';
 +import { MxAvatar, RayeModal, inputStyle } from './components';
 +import { t } from './i18n';
++import { BadgeMark } from './Badges';
 +
 +const QUALITIES = ['480p30', '720p30', '720p60', '1080p30', '1080p60', '1440p60', '4k30', 'source'];
 +type Role = {
@@ -3631,7 +3632,50 @@ index 0000000..814c1b8
 +  );
 +}
 +
-+function OverviewPage({ state, spaceName }: { state: ServerState; spaceName: string }) {
++function SparksToggle({ communityId, spaceName }: { communityId: string; spaceName: string }) {
++  const [on, setOn] = useState<boolean>();
++  const [err, setErr] = useErr();
++  useEffect(() => {
++    api<{ eligible: boolean }>('GET', `/api/communities/${encodeURIComponent(communityId)}/sparks`)
++      .then((r) => setOn(r.eligible))
++      .catch(() => setOn(false));
++  }, [communityId]);
++  if (on === undefined) return null;
++  return (
++    <>
++      <SettingTile
++        before={<BadgeMark id="spark-supporter" size={20} />}
++        title={t('sparksEnabled')}
++        description={t('sparksEnabledHint')}
++        after={
++          <Switch
++            variant="Primary"
++            value={on}
++            onChange={(v: boolean) =>
++              api('PUT', `/api/admin/communities/${encodeURIComponent(communityId)}`, {
++                name: spaceName,
++                sparks_eligible: v,
++              })
++                .then(() => setOn(v))
++                .catch(setErr)
++            }
++          />
++        }
++      />
++      <ErrorText err={err} />
++    </>
++  );
++}
++
++function OverviewPage({
++  state,
++  spaceName,
++  communityId,
++}: {
++  state: ServerState;
++  spaceName: string;
++  communityId?: string;
++}) {
 +  const channels = state.channels.filter((c) => !c.is_space);
 +  const stat = (label: string, value: ReactNode) => (
 +    <Box
@@ -3660,6 +3704,11 @@ index 0000000..814c1b8
 +        {stat(t('voiceChannels'), channels.filter((c) => c.channel_type === 'voice').length)}
 +        {stat(t('roles'), state.roles.length)}
 +      </Box>
++      {communityId && (
++        <Box direction="Column" style={{ marginTop: config.space.S500, maxWidth: toRem(640) }}>
++          <SparksToggle communityId={communityId} spaceName={spaceName} />
++        </Box>
++      )}
 +    </>
 +  );
 +}
@@ -4101,13 +4150,7 @@ index 0000000..814c1b8
 +            radii="300"
 +            variant="Background"
 +            onClick={() => onEdit(c.room_id)}
-+            before={
-+              <Icon
-+                size="100"
-+                src={channelGlyph(c)}
-+                style={{ color: raye.textMuted }}
-+              />
-+            }
++            before={<Icon size="100" src={channelGlyph(c)} style={{ color: raye.textMuted }} />}
 +            after={<Icon size="100" src={Icons.Pencil} style={{ color: raye.textMuted }} />}
 +          >
 +            <Text size="T300" truncate style={{ flexGrow: 1 }}>
@@ -4136,10 +4179,12 @@ index 0000000..814c1b8
 +export function ServerSettingsLayer({
 +  initialTab = 'overview',
 +  spaceName,
++  communityId,
 +  onClose,
 +}: {
 +  initialTab?: string;
 +  spaceName: string;
++  communityId?: string;
 +  onClose: () => void;
 +}) {
 +  const feed = useAtomValue(feedAtom);
@@ -4232,7 +4277,7 @@ index 0000000..814c1b8
 +                  >
 +                    <ErrorText err={err} />
 +                    {state && page === 'overview' && (
-+                      <OverviewPage state={state} spaceName={spaceName} />
++                      <OverviewPage state={state} spaceName={spaceName} communityId={communityId} />
 +                    )}
 +                    {state && page === 'roles' && <RolesPage state={state} reload={reload} />}
 +                    {state && page === 'members' && <MembersPage state={state} reload={reload} />}
@@ -4270,15 +4315,24 @@ index 0000000..814c1b8
 +export function AdminDialog({
 +  dialog,
 +  spaceName,
++  communityId,
 +  onClose,
 +}: {
 +  dialog?: Dialog;
 +  spaceName: string;
++  communityId?: string;
 +  onClose: () => void;
 +}) {
 +  if (!dialog) return null;
 +  if (dialog.kind === 'settings')
-+    return <ServerSettingsLayer initialTab={dialog.tab} spaceName={spaceName} onClose={onClose} />;
++    return (
++      <ServerSettingsLayer
++        initialTab={dialog.tab}
++        spaceName={spaceName}
++        communityId={communityId}
++        onClose={onClose}
++      />
++    );
 +  if (dialog.kind === 'channel')
 +    return <CreateChannelModal categoryId={dialog.category} onClose={onClose} />;
 +  if (dialog.kind === 'category') return <CategoryModal category={dialog.meta} onClose={onClose} />;
@@ -4286,15 +4340,90 @@ index 0000000..814c1b8
 +}
 +export type { Dialog };
 +
++type SparkInfo = { sparks: number; level: number; next_level_at?: number | null; levels: number[] };
++
++/** Community level from Raye Sparks, and "Give a Spark" for members who have one left. */
++function SparkHeader({ communityId, close }: { communityId: string; close: () => void }) {
++  const [info, setInfo] = useState<SparkInfo | null>();
++  const [left, setLeft] = useState(0);
++  const [err, setErr] = useErr();
++  const load = useCallback(() => {
++    api<SparkInfo>('GET', `/api/communities/${encodeURIComponent(communityId)}/sparks`)
++      .then(setInfo)
++      .catch(() => setInfo(null));
++    api<{ sparks: { total: number; used: number } }>('GET', '/api/me/entitlements')
++      .then((e) => setLeft(e.sparks.total - e.sparks.used))
++      .catch(() => undefined);
++  }, [communityId]);
++  useEffect(load, [load]);
++  if (!info) return null;
++  const next = info.next_level_at ?? info.sparks;
++  const prev = info.level > 0 ? info.levels[info.level - 1] : 0;
++  const pct = next > prev ? Math.min(100, ((info.sparks - prev) / (next - prev)) * 100) : 100;
++  return (
++    <Box
++      direction="Column"
++      gap="200"
++      style={{ padding: config.space.S200 }}
++      data-testid="spark-header"
++    >
++      <Box alignItems="Center" gap="200">
++        <BadgeMark id="spark-supporter" size={16} />
++        <Text size="T300" style={{ fontWeight: 600, flexGrow: 1 }}>
++          {`${t('level')} ${info.level}`}
++        </Text>
++        <Text size="T200" style={{ color: raye.textMuted }}>
++          {info.next_level_at
++            ? `${info.sparks}/${info.next_level_at} Sparks`
++            : `${info.sparks} Sparks`}
++        </Text>
++      </Box>
++      <div
++        style={{
++          height: toRem(4),
++          borderRadius: toRem(2),
++          background: raye.input,
++          overflow: 'hidden',
++        }}
++        aria-hidden
++      >
++        <div style={{ width: `${pct}%`, height: '100%', background: '#FF73C6' }} />
++      </div>
++      {left > 0 && (
++        <Button
++          size="300"
++          radii="300"
++          variant="Secondary"
++          fill="Soft"
++          data-testid="give-spark"
++          onClick={() =>
++            api('POST', '/api/sparks', { community_id: communityId })
++              .then(() => {
++                load();
++                close();
++              })
++              .catch(setErr)
++          }
++        >
++          <Text size="B300">{t('giveSpark')}</Text>
++        </Button>
++      )}
++      <ErrorText err={err} />
++    </Box>
++  );
++}
++
 +/** Items of the server header dropdown: administration only for those the server allows. */
 +export function ServerMenuItems({
 +  open,
 +  onMarkRead,
 +  close,
++  communityId,
 +}: {
 +  open: (d: Dialog) => void;
 +  onMarkRead: () => void;
 +  close: () => void;
++  communityId?: string;
 +}) {
 +  const feed = useAtomValue(feedAtom);
 +  const { perms } = feed;
@@ -4317,6 +4446,7 @@ index 0000000..814c1b8
 +  const admin = perms?.is_admin || perms?.can_manage_channels;
 +  return (
 +    <Box direction="Column" gap="100" style={{ padding: config.space.S100 }}>
++      {communityId && <SparkHeader communityId={communityId} close={close} />}
 +      {perms?.is_admin &&
 +        item(
 +          t('serverSettings'),
@@ -5335,13 +5465,20 @@ index 0000000..304e457
 +}
 diff --git a/src/app/features/raye-voice/callStore.ts b/src/app/features/raye-voice/callStore.ts
 new file mode 100644
-index 0000000..67a58c4
+index 0000000..26810fd
 --- /dev/null
 +++ b/src/app/features/raye-voice/callStore.ts
-@@ -0,0 +1,884 @@
+@@ -0,0 +1,976 @@
 +import { api } from './api';
 +import { PushToTalk, VoiceActivity } from './audioProcessor';
-+import { DevicePrefs, loadPrefs, openCamera, openMic, savePrefs, watchDevices } from './deviceManager';
++import {
++  DevicePrefs,
++  loadPrefs,
++  openCamera,
++  openMic,
++  savePrefs,
++  watchDevices,
++} from './deviceManager';
 +import { t } from './i18n';
 +import { LinkStats, PeerLink, RemoteTrack } from './peerManager';
 +import { clampPreset, displayConstraints } from './qualityAdapter';
@@ -5392,7 +5529,14 @@ index 0000000..67a58c4
 +  screen: boolean;
 +  screenPreset: string;
 +  transport: Transport;
-+  stats: { rttMs: number; lossPct: number; upKbps: number; downKbps: number; links: number; connected: number };
++  stats: {
++    rttMs: number;
++    lossPct: number;
++    upKbps: number;
++    downKbps: number;
++    links: number;
++    connected: number;
++  };
 +  linkStats: Record<string, LinkStats>;
 +  turnAvailable: boolean;
 +};
@@ -5521,7 +5665,14 @@ index 0000000..67a58c4
 +    const { muted, deafened } = this.state;
 +    this.userMuted = muted;
 +    this.mutedBeforeDeafen = muted;
-+    this.patch({ ...IDLE, status: 'connecting', roomId, muted, deafened, screenPreset: this.prefs.get().screenPreset });
++    this.patch({
++      ...IDLE,
++      status: 'connecting',
++      roomId,
++      muted,
++      deafened,
++      screenPreset: this.prefs.get().screenPreset,
++    });
 +    const ctx = new AudioContext();
 +    this.ctx = ctx;
 +    ctx.resume().catch(() => undefined);
@@ -5619,7 +5770,12 @@ index 0000000..67a58c4
 +    this.peers.clear();
 +    this.stale.clear();
 +    const { muted, deafened } = this.state;
-+    this.store.set({ ...IDLE, muted: muted && this.userMuted, deafened, screenPreset: this.prefs.get().screenPreset });
++    this.store.set({
++      ...IDLE,
++      muted: muted && this.userMuted,
++      deafened,
++      screenPreset: this.prefs.get().screenPreset,
++    });
 +  }
 +
 +  // --- signaling ----------------------------------------------------------------
@@ -5725,7 +5881,13 @@ index 0000000..67a58c4
 +
 +  private sendState(): void {
 +    const s = this.state;
-+    this.sig?.send({ type: 'state', muted: s.muted, deafened: s.deafened, video: s.camera, screen: s.screen });
++    this.sig?.send({
++      type: 'state',
++      muted: s.muted,
++      deafened: s.deafened,
++      video: s.camera,
++      screen: s.screen,
++    });
 +  }
 +
 +  // --- links and forwarding -----------------------------------------------------
@@ -5780,11 +5942,18 @@ index 0000000..67a58c4
 +      if (want.has(p) || this.closing.has(p)) return;
 +      this.closing.set(
 +        p,
-+        window.setTimeout(() => {
-+          this.closing.delete(p);
-+          const now = desiredLinks(this.state.plan, this.state.selfPeerId || '', this.livePeers());
-+          if (!now.has(p)) this.dropLink(p);
-+        }, this.peers.has(p) ? 4000 : 0)
++        window.setTimeout(
++          () => {
++            this.closing.delete(p);
++            const now = desiredLinks(
++              this.state.plan,
++              this.state.selfPeerId || '',
++              this.livePeers()
++            );
++            if (!now.has(p)) this.dropLink(p);
++          },
++          this.peers.has(p) ? 4000 : 0
++        )
 +      );
 +    });
 +    this.syncSends();
@@ -5792,7 +5961,7 @@ index 0000000..67a58c4
 +  }
 +
 +  private onLinkTracks(link: PeerLink): void {
-+    const ctx = this.ctx;
++    const {ctx} = this;
 +    if (!ctx || !this.playback) return;
 +    const live = new Set<string>();
 +    link.remote.forEach((r: RemoteTrack) => {
@@ -5810,7 +5979,15 @@ index 0000000..67a58c4
 +      const play = ctx.createGain();
 +      node.connect(play);
 +      play.connect(this.playback!.dest);
-+      this.sources.set(key, { key, origin: r.origin, kind: r.kind, fromLink: link.peerId, node, play, keepAlive });
++      this.sources.set(key, {
++        key,
++        origin: r.origin,
++        kind: r.kind,
++        fromLink: link.peerId,
++        node,
++        play,
++        keepAlive,
++      });
 +    });
 +    this.sources.forEach((s, key) => {
 +      if (s.fromLink === link.peerId && (!live.has(key) || link.closed)) {
@@ -5836,11 +6013,18 @@ index 0000000..67a58c4
 +
 +  private sourceList(): Source[] {
 +    const list: Source[] = [];
-+    this.sources.forEach((s) => list.push({ key: s.key, origin: s.origin, kind: s.kind, fromLink: s.fromLink }));
++    this.sources.forEach((s) =>
++      list.push({ key: s.key, origin: s.origin, kind: s.kind, fromLink: s.fromLink })
++    );
 +    this.links.forEach((l) =>
 +      l.remote.forEach((r) => {
 +        if (r.kind === 'camera' || r.kind === 'screen') {
-+          list.push({ key: `${l.peerId}|${r.mid}`, origin: r.origin, kind: r.kind, fromLink: l.peerId });
++          list.push({
++            key: `${l.peerId}|${r.mid}`,
++            origin: r.origin,
++            kind: r.kind,
++            fromLink: l.peerId,
++          });
 +        }
 +      })
 +    );
@@ -5848,19 +6032,22 @@ index 0000000..67a58c4
 +  }
 +
 +  private videoTrack(src: Source): MediaStreamTrack | undefined {
-+    return this.links.get(src.fromLink)?.remote.find((r) => `${src.fromLink}|${r.mid}` === src.key)?.track;
++    return this.links.get(src.fromLink)?.remote.find((r) => `${src.fromLink}|${r.mid}` === src.key)
++      ?.track;
 +  }
 +
 +  /** Recomputes what every link sends (own media, forwarded media, mixes). */
 +  private syncSends(): void {
 +    const self = this.state.selfPeerId;
-+    const ctx = this.ctx;
++    const {ctx} = this;
 +    if (!self || !ctx) return;
-+    const plan = this.state.plan;
++    const {plan} = this.state;
 +    const sources = this.sourceList();
 +    const prefs = this.prefs.get();
 +    const preset = clampPreset(this.state.screenPreset, this.state.limits.max_video_quality);
-+    const myLeaves = Object.keys(plan.leaf_assignments).filter((l) => plan.leaf_assignments[l] === self).length;
++    const myLeaves = Object.keys(plan.leaf_assignments).filter(
++      (l) => plan.leaf_assignments[l] === self
++    ).length;
 +    this.links.forEach((link, peer) => {
 +      if (link.closed) return;
 +      const sends = sendsFor(plan, self, peer, sources);
@@ -5880,7 +6067,10 @@ index 0000000..67a58c4
 +          : Infinity;
 +      const camKbps = Math.min(CAMERA_KBPS, relayBudget);
 +      const used = new Set<string>();
-+      link.setSlot(`${self}:camera`, { origin: self, kind: 'camera' }, this.cameraTrack ?? null, { kbps: camKbps, fps: 30 });
++      link.setSlot(`${self}:camera`, { origin: self, kind: 'camera' }, this.cameraTrack ?? null, {
++        kbps: camKbps,
++        fps: 30,
++      });
 +      link.setSlot(`${self}:screen`, { origin: self, kind: 'screen' }, this.screenTrack ?? null, {
 +        kbps: Math.min(preset.kbps, relayBudget * 2),
 +        fps: preset.fps,
@@ -5953,15 +6143,20 @@ index 0000000..67a58c4
 +    this.ptt?.stop();
 +    this.ptt = undefined;
 +    if (!this.mic || !this.ctx) return;
-+    this.vad = new VoiceActivity(this.ctx, this.mic, (s) => {
-+      this.sig?.send({ type: 'speaking', speaking: s });
-+      const self = this.state.selfPeerId;
-+      const p = self && this.peers.get(self);
-+      if (p) {
-+        this.peers.set(p.peer_id, { ...p, speaking: s });
-+        this.emit();
-+      }
-+    }, this.prefs.get().vadThreshold);
++    this.vad = new VoiceActivity(
++      this.ctx,
++      this.mic,
++      (s) => {
++        this.sig?.send({ type: 'speaking', speaking: s });
++        const self = this.state.selfPeerId;
++        const p = self && this.peers.get(self);
++        if (p) {
++          this.peers.set(p.peer_id, { ...p, speaking: s });
++          this.emit();
++        }
++      },
++      this.prefs.get().vadThreshold
++    );
 +    const prefs = this.prefs.get();
 +    if (prefs.inputMode === 'ptt') this.ptt = new PushToTalk(prefs.pttKey, () => this.applyMic());
 +    this.applyMic();
@@ -5970,7 +6165,8 @@ index 0000000..67a58c4
 +  private applyMic(): void {
 +    if (!this.mic) return;
 +    const s = this.state;
-+    this.mic.enabled = !s.muted && !s.deafened && s.perms.can_speak && (!this.ptt || this.ptt.talking);
++    this.mic.enabled =
++      !s.muted && !s.deafened && s.perms.can_speak && (!this.ptt || this.ptt.talking);
 +  }
 +
 +  private applyDeafen(): void {
@@ -5978,7 +6174,9 @@ index 0000000..67a58c4
 +  }
 +
 +  private applyOutput(): void {
-+    const el = this.playback?.el as (HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> }) | undefined;
++    const el = this.playback?.el as
++      | (HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> })
++      | undefined;
 +    const id = this.prefs.get().output;
 +    if (el?.setSinkId) el.setSinkId(id === 'default' ? '' : id).catch(() => undefined);
 +  }
@@ -6045,7 +6243,10 @@ index 0000000..67a58c4
 +
 +  async startScreen(presetId?: string): Promise<void> {
 +    if (!this.state.perms.can_screen) return;
-+    const preset = clampPreset(presetId ?? this.state.screenPreset, this.state.limits.max_video_quality);
++    const preset = clampPreset(
++      presetId ?? this.state.screenPreset,
++      this.state.limits.max_video_quality
++    );
 +    try {
 +      const s = await navigator.mediaDevices.getDisplayMedia(displayConstraints(preset));
 +      s.getAudioTracks().forEach((a) => a.stop());
@@ -6111,7 +6312,9 @@ index 0000000..67a58c4
 +  // --- stats and telemetry ----------------------------------------------------
 +
 +  private async collectStats(): Promise<void> {
-+    const all = await Promise.all(Array.from(this.links.values()).map((l) => l.collect().then((s) => [l.peerId, s] as const)));
++    const all = await Promise.all(
++      Array.from(this.links.values()).map((l) => l.collect().then((s) => [l.peerId, s] as const))
++    );
 +    if (!this.sig) return;
 +    const linkStats: Record<string, LinkStats> = {};
 +    let rtt = 0;
@@ -6143,7 +6346,14 @@ index 0000000..67a58c4
 +    this.patch({
 +      linkStats,
 +      transport,
-+      stats: { rttMs: n ? rtt / n : 0, lossPct: loss, upKbps: up, downKbps: down, links: all.length, connected },
++      stats: {
++        rttMs: n ? rtt / n : 0,
++        lossPct: loss,
++        upKbps: up,
++        downKbps: down,
++        links: all.length,
++        connected,
++      },
 +    });
 +    this.teleCount += 1;
 +    if (this.teleCount % 2 === 0) {
@@ -6196,14 +6406,26 @@ index 0000000..67a58c4
 +      const isSelf = p.peer_id === self;
 +      const v = videos.get(p.peer_id);
 +      const link = this.links.get(p.peer_id);
-+      const plan = this.state.plan;
++      const {plan} = this.state;
 +      const via = plan.leaf_assignments[self || ''] || plan.leaf_assignments[p.peer_id];
 +      participants.push({
 +        ...p,
 +        self: isSelf,
 +        stale: this.stale.has(p.peer_id),
-+        camera: isSelf ? (this.cameraTrack ? streamOf(this.cameraTrack) : undefined) : p.video ? v?.camera : undefined,
-+        screenStream: isSelf ? (this.screenTrack ? streamOf(this.screenTrack) : undefined) : p.screen ? v?.screen : undefined,
++        camera: isSelf
++          ? this.cameraTrack
++            ? streamOf(this.cameraTrack)
++            : undefined
++          : p.video
++          ? v?.camera
++          : undefined,
++        screenStream: isSelf
++          ? this.screenTrack
++            ? streamOf(this.screenTrack)
++            : undefined
++          : p.screen
++          ? v?.screen
++          : undefined,
 +        volume: this.volumes.get(p.peer_id) ?? 1,
 +        localMuted: this.localMuted.has(p.peer_id),
 +        link: isSelf ? 'self' : link ? link.stats.state : via ? 'relayed' : 'new',
@@ -7237,10 +7459,10 @@ index 0000000..0f206f7
 +}
 diff --git a/src/app/features/raye-voice/i18n.ts b/src/app/features/raye-voice/i18n.ts
 new file mode 100644
-index 0000000..5c57b8f
+index 0000000..f296b3e
 --- /dev/null
 +++ b/src/app/features/raye-voice/i18n.ts
-@@ -0,0 +1,284 @@
+@@ -0,0 +1,291 @@
 +// English and French strings for Raye voice, DMs and server settings.
 +const FR = typeof navigator !== 'undefined' && /^fr\b/i.test(navigator.language || '');
 +
@@ -7403,6 +7625,13 @@ index 0000000..5c57b8f
 +  search: ['Search', 'Rechercher'],
 +  status: ['Status', 'Statut'],
 +  settings: ['Settings', 'Paramètres'],
++  level: ['Level', 'Niveau'],
++  giveSpark: ['Give a Spark', 'Donner une Étincelle'],
++  sparksEnabled: ['Raye Sparks', 'Raye Sparks'],
++  sparksEnabledHint: [
++    'Let Raye Plus members support this community with Sparks. Sparks unlock cosmetic perks only, never permissions.',
++    'Permettre aux membres Raye Plus de soutenir cette communauté. Les Sparks débloquent des avantages visuels uniquement, jamais de permissions.',
++  ],
 +  serverMutedNotice: ['A moderator muted you in this channel.', 'Un modérateur vous a coupé le micro dans ce salon.'],
 +  noDirects: ['No conversations yet.', 'Aucune conversation pour le moment.'],
 +  allFriends: ['All friends', 'Tous les amis'],
@@ -7544,10 +7773,10 @@ index 0000000..85a7b82
 +export { t as rayeT } from './i18n';
 diff --git a/src/app/features/raye-voice/peerManager.ts b/src/app/features/raye-voice/peerManager.ts
 new file mode 100644
-index 0000000..f8e35da
+index 0000000..2365132
 --- /dev/null
 +++ b/src/app/features/raye-voice/peerManager.ts
-@@ -0,0 +1,341 @@
+@@ -0,0 +1,389 @@
 +import { tuneOpus } from './audioProcessor';
 +import { SenderAdapter } from './qualityAdapter';
 +
@@ -7610,13 +7839,28 @@ index 0000000..f8e35da
 +
 +  remote: RemoteTrack[] = [];
 +
-+  stats: LinkStats = { rttMs: 0, lossPct: 0, jitterMs: 0, outKbps: 0, inKbps: 0, candidateType: '', limitation: 'none', availOutKbps: 0, state: 'new' };
++  stats: LinkStats = {
++    rttMs: 0,
++    lossPct: 0,
++    jitterMs: 0,
++    outKbps: 0,
++    inKbps: 0,
++    candidateType: '',
++    limitation: 'none',
++    availOutKbps: 0,
++    state: 'new',
++  };
 +
 +  closed = false;
 +
 +  private born = performance.now();
 +
-+  constructor(public selfId: string, public peerId: string, config: RTCConfiguration, private hooks: Hooks) {
++  constructor(
++    public selfId: string,
++    public peerId: string,
++    config: RTCConfiguration,
++    private hooks: Hooks
++  ) {
 +    this.polite = selfId < peerId;
 +    this.pc = new RTCPeerConnection(config);
 +    this.dc = this.pc.createDataChannel('raye', { negotiated: true, id: 0 });
@@ -7658,7 +7902,7 @@ index 0000000..f8e35da
 +      if (candidate) this.hooks.signal('ice', candidate);
 +    };
 +    this.pc.ontrack = (ev) => {
-+      const mid = ev.transceiver.mid;
++      const {mid} = ev.transceiver;
 +      if (!mid) return;
 +      this.received.set(mid, ev.track);
 +      this.resolveRemote();
@@ -7701,12 +7945,16 @@ index 0000000..f8e35da
 +    if (this.closed) return;
 +    try {
 +      if (type === 'offer' || type === 'answer') {
-+        const collision = type === 'offer' && (this.makingOffer || this.pc.signalingState !== 'stable');
++        const collision =
++          type === 'offer' && (this.makingOffer || this.pc.signalingState !== 'stable');
 +        this.ignoreOffer = !this.polite && collision;
 +        if (this.ignoreOffer) return;
 +        // The Opus parameters of the remote description drive our encoder:
 +        // DTX, in-band FEC and the channel's bitrate cap.
-+        await this.pc.setRemoteDescription({ type, sdp: tuneOpus(data?.sdp || '', this.hooks.audioKbps()) });
++        await this.pc.setRemoteDescription({
++          type,
++          sdp: tuneOpus(data?.sdp || '', this.hooks.audioKbps()),
++        });
 +        if (type === 'offer') {
 +          await this.pc.setLocalDescription();
 +          this.hooks.signal('answer', this.pc.localDescription);
@@ -7732,28 +7980,41 @@ index 0000000..f8e35da
 +   * What this link sends under `key`. A null track stops sending but keeps the
 +   * transceiver for reuse, so toggling a camera needs no renegotiation.
 +   */
-+  setSlot(key: string, meta: SlotMeta, track: MediaStreamTrack | null, video?: { kbps: number; fps: number }): void {
++  setSlot(
++    key: string,
++    meta: SlotMeta,
++    track: MediaStreamTrack | null,
++    video?: { kbps: number; fps: number }
++  ): void {
 +    if (this.closed) return;
 +    let slot = this.slots.get(key);
 +    if (!slot && !track) return;
 +    if (!slot && track) {
-+      const kind = track.kind;
++      const {kind} = track;
 +      // Reuse a released transceiver of the same kind before adding one.
 +      const freeKey = Array.from(this.slots.keys()).find((k) => {
 +        const s = this.slots.get(k)!;
-+        return !s.meta && s.transceiver.sender.track === null && s.transceiver.receiver.track.kind === kind;
++        return (
++          !s.meta &&
++          s.transceiver.sender.track === null &&
++          s.transceiver.receiver.track.kind === kind
++        );
 +      });
 +      if (freeKey) {
 +        slot = this.slots.get(freeKey)!;
 +        this.slots.delete(freeKey);
 +      } else {
-+        slot = { transceiver: this.pc.addTransceiver(track, { direction: 'sendonly' }), meta: null };
++        slot = {
++          transceiver: this.pc.addTransceiver(track, { direction: 'sendonly' }),
++          meta: null,
++        };
 +      }
 +      this.slots.set(key, slot);
 +    }
 +    if (!slot) return;
 +    const s = slot;
-+    if (s.transceiver.sender.track !== track) s.transceiver.sender.replaceTrack(track).catch(() => undefined);
++    if (s.transceiver.sender.track !== track)
++      s.transceiver.sender.replaceTrack(track).catch(() => undefined);
 +    const changed = JSON.stringify(s.meta) !== JSON.stringify(track ? meta : null);
 +    s.meta = track ? meta : null;
 +    if (!track) {
@@ -7796,7 +8057,8 @@ index 0000000..f8e35da
 +      const track = this.received.get(mid);
 +      if (track && track.readyState !== 'ended') next.push({ ...meta, mid, track });
 +    });
-+    const key = (l: RemoteTrack[]) => l.map((r) => `${r.mid}:${r.origin}:${r.kind}:${r.track.id}`).join('|');
++    const key = (l: RemoteTrack[]) =>
++      l.map((r) => `${r.mid}:${r.origin}:${r.kind}:${r.track.id}`).join('|');
 +    if (key(next) === key(this.remote)) return;
 +    this.remote = next;
 +    this.hooks.onTracks(this);
@@ -7819,7 +8081,11 @@ index 0000000..f8e35da
 +      if (r.type === 'transport' && r.selectedCandidatePairId) pairId = r.selectedCandidatePairId;
 +      if (r.type === 'outbound-rtp') {
 +        out += r.bytesSent || 0;
-+        if (r.kind === 'video' && r.qualityLimitationReason && r.qualityLimitationReason !== 'none') {
++        if (
++          r.kind === 'video' &&
++          r.qualityLimitationReason &&
++          r.qualityLimitationReason !== 'none'
++        ) {
 +          limitation = r.qualityLimitationReason;
 +        }
 +      }
@@ -7842,15 +8108,22 @@ index 0000000..f8e35da
 +      this.stats.lossPct = dLost + dRecv > 0 ? (100 * dLost) / (dLost + dRecv) : 0;
 +    }
 +    this.lastBytes = { at: now, out, in: inb, lost, recv };
-+    this.stats.rttMs = pair?.currentRoundTripTime ? pair.currentRoundTripTime * 1000 : this.stats.rttMs;
++    this.stats.rttMs = pair?.currentRoundTripTime
++      ? pair.currentRoundTripTime * 1000
++      : this.stats.rttMs;
 +    this.stats.jitterMs = jitter;
-+    this.stats.availOutKbps = pair?.availableOutgoingBitrate ? pair.availableOutgoingBitrate / 1000 : 0;
++    this.stats.availOutKbps = pair?.availableOutgoingBitrate
++      ? pair.availableOutgoingBitrate / 1000
++      : 0;
 +    this.stats.candidateType = local?.candidateType || this.stats.candidateType;
 +    this.stats.limitation = limitation;
 +    this.stats.state = this.pc.connectionState;
 +    this.slots.forEach((s) => s.adapter?.observe(limitation, this.stats.lossPct));
 +    // Watchdog: a link that never got going renegotiates with an ICE restart.
-+    if ((this.pc.connectionState === 'new' || this.pc.connectionState === 'failed') && now - this.born > 8000) {
++    if (
++      (this.pc.connectionState === 'new' || this.pc.connectionState === 'failed') &&
++      now - this.born > 8000
++    ) {
 +      this.born = now;
 +      this.pc.restartIce();
 +    }
@@ -7870,7 +8143,11 @@ index 0000000..f8e35da
 +        cur: tr.currentDirection,
 +        send: tr.sender.track?.kind ?? null,
 +      })),
-+      slots: Array.from(this.slots.entries()).map(([k, v]) => [k.slice(0, 20), v.transceiver.mid, v.meta?.kind ?? null]),
++      slots: Array.from(this.slots.entries()).map(([k, v]) => [
++        k.slice(0, 20),
++        v.transceiver.mid,
++        v.meta?.kind ?? null,
++      ]),
 +      remoteMap: Object.fromEntries(this.remoteMap),
 +      received: Array.from(this.received.keys()),
 +    };
@@ -9314,10 +9591,10 @@ index d920507..cad2da8 100644
            </Box>
 diff --git a/src/app/features/room/RayeChannelBanner.tsx b/src/app/features/room/RayeChannelBanner.tsx
 new file mode 100644
-index 0000000..821e14c
+index 0000000..362c496
 --- /dev/null
 +++ b/src/app/features/room/RayeChannelBanner.tsx
-@@ -0,0 +1,316 @@
+@@ -0,0 +1,352 @@
 +import React, { useMemo, useState } from 'react';
 +import { Badge, Box, Button, Input, Text, config, toRem } from 'folds';
 +import { EventType, Room } from 'matrix-js-sdk';
@@ -9332,10 +9609,14 @@ index 0000000..821e14c
 +  { id: 'press', label: 'Press' },
 +];
 +
-+const FORUM_CONFIG: Record<string, { title: string; subtitle: string; tags: string[]; placeholder: string }> = {
++const FORUM_CONFIG: Record<
++  string,
++  { title: string; subtitle: string; tags: string[]; placeholder: string }
++> = {
 +  '#help:': {
 +    title: 'Help Forum',
-+    subtitle: 'Browse questions or start a new post — Raye Assistant (AI) and the community reply in threads.',
++    subtitle:
++      'Browse questions or start a new post — Raye Assistant (AI) and the community reply in threads.',
 +    tags: ['General', 'Hardware', 'NVIDIA/GPU', 'Install', 'Windows Apps', 'Network'],
 +    placeholder: 'Question title (e.g. Wi-Fi adapter not detected after install)…',
 +  },
@@ -9347,13 +9628,15 @@ index 0000000..821e14c
 +  },
 +  '#ideas:': {
 +    title: 'Ideas & Suggestions Forum',
-+    subtitle: 'Share your feature ideas for Raye Linux — community ideas come first on the roadmap!',
++    subtitle:
++      'Share your feature ideas for Raye Linux — community ideas come first on the roadmap!',
 +    tags: ['UI/UX', 'Feature', 'Performance', 'Gaming', 'Community'],
 +    placeholder: 'Idea title (e.g. Add compact taskbar mode)…',
 +  },
 +  '#game-optimization-requests:': {
 +    title: 'Game Optimization Requests',
-+    subtitle: 'Request a Windows game or app to be optimized for Raye Linux. Search existing posts first.',
++    subtitle:
++      'Request a Windows game or app to be optimized for Raye Linux. Search existing posts first.',
 +    tags: ['Steam', 'Epic/EA', 'Anti-Cheat', 'Windows App', 'Performance'],
 +    placeholder: 'Game or app name (e.g. Valorant / Adobe Photoshop)…',
 +  },
@@ -9379,7 +9662,8 @@ index 0000000..821e14c
 +  const forumPosts = useMemo(() => {
 +    if (!forum) return [];
 +    const events = room.getLiveTimeline().getEvents();
-+    const posts: Array<{ id: string; title: string; preview: string; author: string; ts: number }> = [];
++    const posts: Array<{ id: string; title: string; preview: string; author: string; ts: number }> =
++      [];
 +    for (let i = events.length - 1; i >= 0; i -= 1) {
 +      const ev = events[i];
 +      if (ev.getType() !== EventType.RoomMessage || ev.isRedacted()) continue;
@@ -9403,7 +9687,9 @@ index 0000000..821e14c
 +    }
 +    const q = search.trim().toLowerCase();
 +    if (!q) return posts.slice(0, 6);
-+    return posts.filter((p) => p.title.toLowerCase().includes(q) || p.preview.toLowerCase().includes(q)).slice(0, 8);
++    return posts
++      .filter((p) => p.title.toLowerCase().includes(q) || p.preview.toLowerCase().includes(q))
++      .slice(0, 8);
 +  }, [forum, room, search, sending]);
 +
 +  if (!isSupport && !forum) return null;
@@ -9417,7 +9703,9 @@ index 0000000..821e14c
 +      await mx.sendTextMessage(room.roomId, `!ticket ${category} ${subj}`);
 +      setTitle('');
 +      setOpen(false);
-+      setNotice('Ticket requested! Your private ticket channel will appear in the sidebar in a moment.');
++      setNotice(
++        'Ticket requested! Your private ticket channel will appear in the sidebar in a moment.'
++      );
 +    } catch {
 +      setNotice('Could not open ticket. Please try again.');
 +    } finally {
@@ -9461,7 +9749,13 @@ index 0000000..821e14c
 +    >
 +      <Box alignItems="Center" justifyContent="SpaceBetween" gap="300" wrap="Wrap">
 +        <Box alignItems="Center" gap="200">
-+          <img src={RayeLogo} alt="Raye" width="32" height="32" style={{ borderRadius: toRem(8) }} />
++          <img
++            src={RayeLogo}
++            alt="Raye"
++            width="32"
++            height="32"
++            style={{ borderRadius: toRem(8) }}
++          />
 +          <Box direction="Column" gap="50">
 +            <Box alignItems="Center" gap="200">
 +              <Text size="H5">{isSupport ? 'Raye Support Tickets' : forum?.title}</Text>
@@ -9480,7 +9774,12 @@ index 0000000..821e14c
 +        </Box>
 +        <Box gap="200" alignItems="Center">
 +          {forum && (
-+            <Button size="300" variant="SurfaceVariant" fill="Soft" onClick={() => setShowPosts((v) => !v)}>
++            <Button
++              size="300"
++              variant="SurfaceVariant"
++              fill="Soft"
++              onClick={() => setShowPosts((v) => !v)}
++            >
 +              <Text size="B300">{showPosts ? 'Hide Posts' : 'Show Posts'}</Text>
 +            </Button>
 +          )}
@@ -9535,7 +9834,12 @@ index 0000000..821e14c
 +                }}
 +              />
 +            </Box>
-+            <Button size="300" variant="Primary" disabled={sending || !title.trim()} onClick={submitTicket}>
++            <Button
++              size="300"
++              variant="Primary"
++              disabled={sending || !title.trim()}
++              onClick={submitTicket}
++            >
 +              <Text size="B300">{sending ? 'Opening…' : 'Open Ticket'}</Text>
 +            </Button>
 +          </Box>
@@ -9580,7 +9884,12 @@ index 0000000..821e14c
 +            }}
 +          />
 +          <Box justifyContent="End">
-+            <Button size="300" variant="Primary" disabled={sending || !title.trim()} onClick={submitForumPost}>
++            <Button
++              size="300"
++              variant="Primary"
++              disabled={sending || !title.trim()}
++              onClick={submitForumPost}
++            >
 +              <Text size="B300">{sending ? 'Posting…' : 'Create Forum Post'}</Text>
 +            </Button>
 +          </Box>
@@ -9618,9 +9927,13 @@ index 0000000..821e14c
 +                    border: '1px solid rgba(255, 255, 255, 0.08)',
 +                  }}
 +                >
-+                  <Text size="H6" truncate>{post.title}</Text>
++                  <Text size="H6" truncate>
++                    {post.title}
++                  </Text>
 +                  {post.preview && (
-+                    <Text size="T200" priority="300" truncate>{post.preview}</Text>
++                    <Text size="T200" priority="300" truncate>
++                      {post.preview}
++                    </Text>
 +                  )}
 +                  <Text size="T200" priority="200">
 +                    {post.author} · {new Date(post.ts).toLocaleDateString()}
@@ -9635,7 +9948,7 @@ index 0000000..821e14c
 +  );
 +}
 diff --git a/src/app/features/room/Room.tsx b/src/app/features/room/Room.tsx
-index ae42da8..e527934 100644
+index ae42da8..fce7d8d 100644
 --- a/src/app/features/room/Room.tsx
 +++ b/src/app/features/room/Room.tsx
 @@ -1,13 +1,14 @@
@@ -9663,7 +9976,7 @@ index ae42da8..e527934 100644
  
  export function Room() {
    const { eventId } = useParams();
-@@ -32,24 +34,142 @@ export function Room() {
+@@ -32,24 +34,152 @@ export function Room() {
  
    const [isDrawer] = useSetting(settingsAtom, 'isPeopleDrawer');
    const [hideActivity] = useSetting(settingsAtom, 'hideActivity');
@@ -9676,7 +9989,8 @@ index ae42da8..e527934 100644
 +  const [rayeChat, setRayeChat] = useState(false);
 +  const rayeFeed = useAtomValue(feedAtom);
 +  const inRayeCall = rayeCall.roomId === room.roomId && rayeCall.status !== 'idle';
-+  const rayeView = room.isCallRoom() || inRayeCall || (rayeFeed.voice[room.roomId]?.length ?? 0) > 0;
++  const rayeView =
++    room.isCallRoom() || inRayeCall || (rayeFeed.voice[room.roomId]?.length ?? 0) > 0;
 +
 +  useEffect(() => {
 +    setMobileDrawer('none');
@@ -9788,13 +10102,21 @@ index ae42da8..e527934 100644
 +          {!mobileChat && (
 +            <Box grow="Yes" direction="Column" style={{ minWidth: 0 }}>
 +              <RoomViewHeader callView />
-+              <CallWorkspace room={room} chatOpen={rayeChat} onToggleChat={() => setRayeChat(!rayeChat)} />
++              <CallWorkspace
++                room={room}
++                chatOpen={rayeChat}
++                onToggleChat={() => setRayeChat(!rayeChat)}
++              />
 +            </Box>
 +          )}
 +          {rayeChat && (
 +            <>
 +              {!mobileChat && <Line variant="Background" direction="Vertical" size="300" />}
-+              <Box direction="Column" grow={mobileChat ? 'Yes' : undefined} style={{ width: mobileChat ? '100%' : 'min(440px, 42%)', minWidth: 0 }}>
++              <Box
++                direction="Column"
++                grow={mobileChat ? 'Yes' : undefined}
++                style={{ width: mobileChat ? '100%' : 'min(440px, 42%)', minWidth: 0 }}
++              >
 +                {mobileChat && <RoomViewHeader />}
 +                <RoomView eventId={eventId} />
 +              </Box>
@@ -9804,11 +10126,12 @@ index ae42da8..e527934 100644
 +      </PowerLevelsContextProvider>
 +    );
 +  }
-+  const mobileMembersOpen = !callView && screenSize !== ScreenSize.Desktop && mobileDrawer === 'members';
++  const mobileMembersOpen =
++    !callView && screenSize !== ScreenSize.Desktop && mobileDrawer === 'members';
  
    return (
      <PowerLevelsContextProvider value={powerLevels}>
-@@ -85,6 +205,44 @@ export function Room() {
+@@ -85,6 +215,44 @@ export function Room() {
              <MembersDrawer key={room.roomId} room={room} members={members} />
            </>
          )}
@@ -9947,11 +10270,14 @@ index 19e1afe..d6a6d09 100644
 +  backgroundColor: color.Surface.ContainerLine,
 +});
 diff --git a/src/app/features/room/RoomViewHeader.tsx b/src/app/features/room/RoomViewHeader.tsx
-index 8089b5e..c1f2e4b 100644
+index 8089b5e..8eab71f 100644
 --- a/src/app/features/room/RoomViewHeader.tsx
 +++ b/src/app/features/room/RoomViewHeader.tsx
-@@ -27,6 +27,8 @@ import { useNavigate } from 'react-router-dom';
+@@ -25,8 +25,11 @@ import {
+ } from 'folds';
+ import { useNavigate } from 'react-router-dom';
  import { Room } from 'matrix-js-sdk';
++import { useAtom, useAtomValue } from 'jotai';
  import { useStateEvent } from '../../hooks/useStateEvent';
  import { PageHeader } from '../../components/page';
 +import { DmCallButtons, feedAtom } from '../raye-voice';
@@ -9959,11 +10285,10 @@ index 8089b5e..c1f2e4b 100644
  import { RoomAvatar, RoomIcon } from '../../components/room-avatar';
  import { UseStateProvider } from '../../components/UseStateProvider';
  import { RoomTopicViewer } from '../../components/room-topic-viewer';
-@@ -34,6 +36,8 @@ import { StateEvent } from '../../../types/matrix/room';
+@@ -34,6 +37,7 @@ import { StateEvent } from '../../../types/matrix/room';
  import { useMatrixClient } from '../../hooks/useMatrixClient';
  import { useIsDirectRoom, useRoom } from '../../hooks/useRoom';
  import { useSetting } from '../../state/hooks/settings';
-+import { useAtom, useAtomValue } from 'jotai';
 +import { mobileDrawerAtom } from '../../state/mobileDrawer';
  import { settingsAtom } from '../../state/settings';
  import { useSpaceOptionally } from '../../hooks/useSpace';
@@ -10283,7 +10608,7 @@ index 8089b5e..c1f2e4b 100644
                    onDeactivate: () => setMenuAnchor(undefined),
                    clickOutsideDeactivates: true,
 diff --git a/src/app/features/room/message/Message.tsx b/src/app/features/room/message/Message.tsx
-index 2d87e9b..770ae7d 100644
+index 2d87e9b..2437555 100644
 --- a/src/app/features/room/message/Message.tsx
 +++ b/src/app/features/room/message/Message.tsx
 @@ -1,5 +1,6 @@
@@ -10293,15 +10618,37 @@ index 2d87e9b..770ae7d 100644
    Box,
    Button,
    Dialog,
-@@ -60,6 +61,7 @@ import {
- } from '../../../utils/matrix';
+@@ -52,14 +53,10 @@ import {
+   getMemberAvatarMxc,
+   getMemberDisplayName,
+ } from '../../../utils/room';
+-import {
+-  getCanonicalAliasOrRoomId,
+-  getMxIdLocalPart,
+-  isRoomAlias,
+-  mxcUrlToHttp,
+-} from '../../../utils/matrix';
++import { getMxIdLocalPart, mxcUrlToHttp } from '../../../utils/matrix';
  import { MessageLayout, MessageSpacing } from '../../../state/settings';
  import { useMatrixClient } from '../../../hooks/useMatrixClient';
 +import { Presence, useUserPresence } from '../../../hooks/useUserPresence';
  import { useRecentEmoji } from '../../../hooks/useRecentEmoji';
  import * as css from './styles.css';
  import { EventReaders } from '../../../components/event-readers';
-@@ -323,31 +325,7 @@ export const MessageCopyLinkItem = as<
+@@ -69,10 +66,9 @@ import { EmojiBoard } from '../../../components/emoji-board';
+ import { ReactionViewer } from '../reaction-viewer';
+ import { MessageEditor } from './MessageEditor';
+ import { UserAvatar } from '../../../components/user-avatar';
+-import { copyToClipboard } from '../../../utils/dom';
++
+ import { stopPropagation } from '../../../utils/keyboard';
+-import { getMatrixToRoomEvent } from '../../../plugins/matrix-to';
+-import { getViaServers } from '../../../plugins/via-servers';
++
+ import { useMediaAuthentication } from '../../../hooks/useMediaAuthentication';
+ import { useRoomPinnedEvents } from '../../../hooks/useRoomPinnedEvents';
+ import { MemberPowerTag, StateEvent } from '../../../../types/matrix/room';
+@@ -323,31 +319,7 @@ export const MessageCopyLinkItem = as<
      mEvent: MatrixEvent;
      onClose?: () => void;
    }
@@ -10334,7 +10681,7 @@ index 2d87e9b..770ae7d 100644
  
  export const MessagePinItem = as<
    'button',
-@@ -745,7 +723,7 @@ export const Message = as<'div', MessageProps>(
+@@ -745,7 +717,7 @@ export const Message = as<'div', MessageProps>(
        <Box
          gap="300"
          direction={messageLayout === MessageLayout.Compact ? 'RowReverse' : 'Row'}
@@ -10343,7 +10690,7 @@ index 2d87e9b..770ae7d 100644
          alignItems="Baseline"
          grow="Yes"
        >
-@@ -765,19 +743,18 @@ export const Message = as<'div', MessageProps>(
+@@ -765,19 +737,18 @@ export const Message = as<'div', MessageProps>(
                <UsernameBold>{senderDisplayName}</UsernameBold>
              </Text>
            </Username>
@@ -10372,7 +10719,7 @@ index 2d87e9b..770ae7d 100644
            <Time
              ts={mEvent.getTs()}
              compact={messageLayout === MessageLayout.Compact}
-@@ -788,28 +765,60 @@ export const Message = as<'div', MessageProps>(
+@@ -788,28 +759,61 @@ export const Message = as<'div', MessageProps>(
        </Box>
      );
  
@@ -10387,8 +10734,8 @@ index 2d87e9b..770ae7d 100644
 +      effectiveSenderPresence === Presence.Online
 +        ? { backgroundColor: '#23a55a' }
 +        : effectiveSenderPresence === Presence.Unavailable
-+          ? { backgroundColor: '#f0b232' }
-+          : { backgroundColor: '#141418', boxShadow: 'inset 0 0 0 2.5px #80848e' };
++        ? { backgroundColor: '#f0b232' }
++        : { backgroundColor: '#141418', boxShadow: 'inset 0 0 0 2.5px #80848e' };
 +
      const avatarJSX = !collapse && messageLayout !== MessageLayout.Compact && (
        <AvatarBase
@@ -10423,7 +10770,8 @@ index 2d87e9b..770ae7d 100644
 +              userId={senderId}
 +              src={
 +                senderAvatarMxc
-+                  ? mxcUrlToHttp(mx, senderAvatarMxc, useAuthentication, 48, 48, 'crop') ?? undefined
++                  ? mxcUrlToHttp(mx, senderAvatarMxc, useAuthentication, 48, 48, 'crop') ??
++                    undefined
 +                  : undefined
 +              }
 +              alt={senderDisplayName}
@@ -10451,25 +10799,31 @@ index 2d87e9b..770ae7d 100644
      );
  
 diff --git a/src/app/features/settings/Settings.tsx b/src/app/features/settings/Settings.tsx
-index 5e1a20f..4390a48 100644
+index 5e1a20f..53a13ac 100644
 --- a/src/app/features/settings/Settings.tsx
 +++ b/src/app/features/settings/Settings.tsx
-@@ -30,6 +30,9 @@ import { Devices } from './devices';
+@@ -28,8 +28,13 @@ import { nameInitials } from '../../utils/common';
+ import { Notifications } from './notifications';
+ import { Devices } from './devices';
  import { EmojisStickers } from './emojis-stickers';
- import { DeveloperTools } from './developer-tools';
+-import { DeveloperTools } from './developer-tools';
++
  import { About } from './about';
 +import { VoiceVideo } from './voice/VoiceVideo';
 +import { Network } from './voice/Network';
++import { RayePlus } from './voice/RayePlus';
++import { BadgeMark } from '../raye-voice/Badges';
 +import { t as rayeT } from '../raye-voice/i18n';
  import { UseStateProvider } from '../../components/UseStateProvider';
  import { stopPropagation } from '../../utils/keyboard';
  import { LogoutDialog } from '../../components/LogoutDialog';
-@@ -42,52 +45,29 @@ export enum SettingsPages {
+@@ -42,52 +47,51 @@ export enum SettingsPages {
    EmojisStickersPage,
    DeveloperToolsPage,
    AboutPage,
 +  VoiceVideoPage,
 +  NetworkPage,
++  RayePlusPage,
  }
  
  type SettingsMenuItem = {
@@ -10483,17 +10837,20 @@ index 5e1a20f..4390a48 100644
  const useSettingsMenuItems = (): SettingsMenuItem[] =>
    useMemo(
      () => [
--      {
+       {
 -        page: SettingsPages.GeneralPage,
 -        name: 'General',
 -        icon: Icons.Setting,
 -      },
 -      {
--        page: SettingsPages.AccountPage,
++        group: 'User Settings',
+         page: SettingsPages.AccountPage,
 -        name: 'Account',
--        icon: Icons.User,
--      },
--      {
++        name: 'My Account',
+         icon: Icons.User,
+       },
++      { page: SettingsPages.DevicesPage, name: 'Devices', icon: Icons.Monitor },
+       {
 -        page: SettingsPages.NotificationPage,
 -        name: 'Notifications',
 -        icon: Icons.Bell,
@@ -10507,29 +10864,37 @@ index 5e1a20f..4390a48 100644
 -        page: SettingsPages.EmojisStickersPage,
 -        name: 'Emojis & Stickers',
 -        icon: Icons.Smile,
--      },
--      {
++        group: 'App Settings',
++        page: SettingsPages.GeneralPage,
++        name: 'Appearance',
++        icon: Icons.Setting,
+       },
++      { page: SettingsPages.NotificationPage, name: 'Notifications', icon: Icons.Bell },
++      { page: SettingsPages.EmojisStickersPage, name: 'Emojis & Stickers', icon: Icons.Smile },
+       {
 -        page: SettingsPages.DeveloperToolsPage,
 -        name: 'Developer Tools',
 -        icon: Icons.Terminal,
--      },
--      {
++        group: 'Voice',
++        page: SettingsPages.VoiceVideoPage,
++        name: rayeT('voiceVideo'),
++        icon: Icons.Mic,
+       },
++      { page: SettingsPages.NetworkPage, name: rayeT('network'), icon: Icons.Link },
+       {
 -        page: SettingsPages.AboutPage,
 -        name: 'About',
 -        icon: Icons.Info,
--      },
-+      { group: 'User Settings', page: SettingsPages.AccountPage, name: 'My Account', icon: Icons.User },
-+      { page: SettingsPages.DevicesPage, name: 'Devices', icon: Icons.Monitor },
-+      { group: 'App Settings', page: SettingsPages.GeneralPage, name: 'Appearance', icon: Icons.Setting },
-+      { page: SettingsPages.NotificationPage, name: 'Notifications', icon: Icons.Bell },
-+      { page: SettingsPages.EmojisStickersPage, name: 'Emojis & Stickers', icon: Icons.Smile },
-+      { group: 'Voice', page: SettingsPages.VoiceVideoPage, name: rayeT('voiceVideo'), icon: Icons.Mic },
-+      { page: SettingsPages.NetworkPage, name: rayeT('network'), icon: Icons.Link },
-+      { group: 'Raye Community', page: SettingsPages.AboutPage, name: 'About', icon: Icons.Info },
++        group: 'Raye Community',
++        page: SettingsPages.RayePlusPage,
++        name: 'Raye Plus',
++        icon: Icons.Star,
+       },
++      { page: SettingsPages.AboutPage, name: 'About', icon: Icons.Info },
      ],
      []
    );
-@@ -109,7 +89,7 @@ export function Settings({ initialPage, requestClose }: SettingsProps) {
+@@ -109,7 +113,7 @@ export function Settings({ initialPage, requestClose }: SettingsProps) {
    const screenSize = useScreenSizeContext();
    const [activePage, setActivePage] = useState<SettingsPages | undefined>(() => {
      if (initialPage) return initialPage;
@@ -10538,41 +10903,70 @@ index 5e1a20f..4390a48 100644
    });
    const menuItems = useSettingsMenuItems();
  
-@@ -151,10 +131,23 @@ export function Settings({ initialPage, requestClose }: SettingsProps) {
+@@ -151,24 +155,45 @@ export function Settings({ initialPage, requestClose }: SettingsProps) {
                <PageNavContent>
                  <div style={{ flexGrow: 1 }}>
                    {menuItems.map((item) => (
-+                    <React.Fragment key={item.name}>
-+                    {item.group && (
-+                      <Text
-+                        size="L400"
-+                        style={{
-+                          padding: `${config.space.S300} ${config.space.S200} ${config.space.S100}`,
-+                          textTransform: 'uppercase',
-+                          opacity: 0.7,
-+                        }}
-+                      >
-+                        {item.group}
-+                      </Text>
-+                    )}
-                     <MenuItem
+-                    <MenuItem
 -                      key={item.name}
-                       variant="Background"
+-                      variant="Background"
 -                      radii="400"
-+                      radii="300"
-+                      size="300"
-                       aria-pressed={activePage === item.page}
-                       before={<Icon src={item.icon} size="100" filled={activePage === item.page} />}
-                       onClick={() => setActivePage(item.page)}
-@@ -169,6 +162,7 @@ export function Settings({ initialPage, requestClose }: SettingsProps) {
-                         {item.name}
-                       </Text>
-                     </MenuItem>
+-                      aria-pressed={activePage === item.page}
+-                      before={<Icon src={item.icon} size="100" filled={activePage === item.page} />}
+-                      onClick={() => setActivePage(item.page)}
+-                    >
+-                      <Text
+-                        style={{
+-                          fontWeight: activePage === item.page ? config.fontWeight.W600 : undefined,
+-                        }}
+-                        size="T300"
+-                        truncate
++                    <React.Fragment key={item.name}>
++                      {item.group && (
++                        <Text
++                          size="L400"
++                          style={{
++                            padding: `${config.space.S300} ${config.space.S200} ${config.space.S100}`,
++                            textTransform: 'uppercase',
++                            opacity: 0.7,
++                          }}
++                        >
++                          {item.group}
++                        </Text>
++                      )}
++                      <MenuItem
++                        variant="Background"
++                        radii="300"
++                        size="300"
++                        aria-pressed={activePage === item.page}
++                        before={
++                          item.page === SettingsPages.RayePlusPage ? (
++                            <BadgeMark id="raye-plus" size={16} />
++                          ) : (
++                            <Icon src={item.icon} size="100" filled={activePage === item.page} />
++                          )
++                        }
++                        onClick={() => setActivePage(item.page)}
+                       >
+-                        {item.name}
+-                      </Text>
+-                    </MenuItem>
++                        <Text
++                          style={{
++                            fontWeight:
++                              activePage === item.page ? config.fontWeight.W600 : undefined,
++                          }}
++                          size="T300"
++                          truncate
++                        >
++                          {item.name}
++                        </Text>
++                      </MenuItem>
 +                    </React.Fragment>
                    ))}
                  </div>
                </PageNavContent>
-@@ -180,11 +174,11 @@ export function Settings({ initialPage, requestClose }: SettingsProps) {
+@@ -180,11 +205,11 @@ export function Settings({ initialPage, requestClose }: SettingsProps) {
                          size="300"
                          variant="Critical"
                          fill="None"
@@ -10586,7 +10980,7 @@ index 5e1a20f..4390a48 100644
                        </Button>
                        {logout && (
                          <Overlay open backdrop={<OverlayBackdrop />}>
-@@ -225,10 +219,11 @@ export function Settings({ initialPage, requestClose }: SettingsProps) {
+@@ -225,10 +250,16 @@ export function Settings({ initialPage, requestClose }: SettingsProps) {
        {activePage === SettingsPages.EmojisStickersPage && (
          <EmojisStickers requestClose={handlePageRequestClose} />
        )}
@@ -10597,7 +10991,12 @@ index 5e1a20f..4390a48 100644
 +      {activePage === SettingsPages.VoiceVideoPage && (
 +        <VoiceVideo requestClose={handlePageRequestClose} />
 +      )}
-+      {activePage === SettingsPages.NetworkPage && <Network requestClose={handlePageRequestClose} />}
++      {activePage === SettingsPages.NetworkPage && (
++        <Network requestClose={handlePageRequestClose} />
++      )}
++      {activePage === SettingsPages.RayePlusPage && (
++        <RayePlus requestClose={handlePageRequestClose} />
++      )}
      </PageRoot>
    );
  }
@@ -11390,6 +11789,256 @@ index 0000000..a59dff0
 +        )}
 +        <SettingTile description={t('transportNote')} />
 +      </SettingsSection>
++    </SettingsPageFrame>
++  );
++}
+diff --git a/src/app/features/settings/voice/RayePlus.tsx b/src/app/features/settings/voice/RayePlus.tsx
+new file mode 100644
+index 0000000..0732fb2
+--- /dev/null
++++ b/src/app/features/settings/voice/RayePlus.tsx
+@@ -0,0 +1,244 @@
++import React, { useCallback, useEffect, useState } from 'react';
++import { Box, Button, Text, color, config, toRem } from 'folds';
++import { SettingTile } from '../../../components/setting-tile';
++import { api } from '../../raye-voice/api';
++import { BadgeMark } from '../../raye-voice/Badges';
++import { raye } from '../../../../colors.css';
++import { SettingsPageFrame, SettingsSection } from './VoiceVideo';
++
++type Limits = {
++  max_upload_bytes: number;
++  storage_quota_bytes: number;
++  max_stream_quality: string;
++  sparks: number;
++  animated_avatar: boolean;
++  animated_banner: boolean;
++  profile_decorations: boolean;
++  profile_effects: boolean;
++  custom_profile_colors: boolean;
++  extra_themes: boolean;
++  custom_emoji: boolean;
++};
++type Plans = {
++  free: Limits;
++  plus: Limits;
++  plus_prices: string[];
++  spark_levels: number[];
++  spark_cooldown_days: number;
++  plus_milestones: number[];
++};
++type Mine = {
++  tier: 'free' | 'plus';
++  plus_until?: string;
++  plus_months: number;
++  plus_level: number;
++  sparks: { total: number; used: number };
++};
++type Allocation = {
++  id: number;
++  community: string;
++  assigned_at: string;
++  released_at?: string;
++  movable_at: string;
++};
++
++const size = (b: number) =>
++  b >= 1024 ** 3 ? `${Math.round(b / 1024 ** 3)} GB` : `${Math.round(b / 1024 ** 2)} MB`;
++const stream = (q: string) =>
++  q === 'source'
++    ? 'Native resolution (up to 4K, capable hardware)'
++    : q.replace('p', 'p ').replace(/(\d+)$/, '$1 fps');
++
++function Row({ label, free, plus }: { label: string; free: string; plus: string }) {
++  return (
++    <Box
++      alignItems="Center"
++      style={{ padding: `${config.space.S200} 0`, borderBottom: `1px solid ${raye.divider}` }}
++    >
++      <Text size="T300" style={{ flexGrow: 1, color: raye.textMuted }}>
++        {label}
++      </Text>
++      <Text size="T300" style={{ width: '30%' }}>
++        {free}
++      </Text>
++      <Text size="T300" style={{ width: '30%', fontWeight: 600 }}>
++        {plus}
++      </Text>
++    </Box>
++  );
++}
++
++export function RayePlus({ requestClose }: { requestClose: () => void }) {
++  const [plans, setPlans] = useState<Plans>();
++  const [mine, setMine] = useState<Mine>();
++  const [allocations, setAllocations] = useState<Allocation[]>([]);
++  const [err, setErr] = useState('');
++  const load = useCallback(() => {
++    api<Plans>('GET', '/api/plans')
++      .then(setPlans)
++      .catch(() => undefined);
++    api<Mine>('GET', '/api/me/entitlements')
++      .then(setMine)
++      .catch(() => undefined);
++    api<{ allocations: Allocation[] }>('GET', '/api/me/sparks')
++      .then((r) => setAllocations(r.allocations))
++      .catch(() => undefined);
++  }, []);
++  useEffect(load, [load]);
++  const yes = (b: boolean) => (b ? 'Included' : '—');
++
++  return (
++    <SettingsPageFrame title="Raye Plus" requestClose={requestClose}>
++      <Box
++        alignItems="Center"
++        gap="400"
++        style={{
++          padding: config.space.S500,
++          borderRadius: config.radii.R400,
++          background: color.Primary.Container,
++          color: color.Primary.OnContainer,
++        }}
++        data-testid="raye-plus-hero"
++      >
++        <BadgeMark id="raye-plus" level={mine?.plus_level ?? 0} size={56} />
++        <Box direction="Column" gap="100">
++          <Text size="H3">More freedom. More possibilities.</Text>
++          <Text size="T300" style={{ color: raye.textMuted }}>
++            Higher quality streams, larger files, profile customization and Sparks for your
++            communities. No ads, ever. Calls, messages, encryption and privacy are the same on every
++            plan.
++          </Text>
++        </Box>
++      </Box>
++
++      <SettingsSection title="Your membership">
++        {mine?.tier === 'plus' ? (
++          <SettingTile
++            before={<BadgeMark id="raye-plus" level={mine.plus_level} size={28} />}
++            title="Raye Plus"
++            description={`Active until ${
++              mine.plus_until ? new Date(mine.plus_until).toLocaleDateString() : '—'
++            } · ${mine.plus_months} month${mine.plus_months === 1 ? '' : 's'} in a row`}
++          />
++        ) : (
++          <SettingTile
++            title="Free"
++            description="Raye Plus is not available for purchase yet. Your account keeps every communication and security feature on Free."
++          />
++        )}
++      </SettingsSection>
++
++      {plans && (
++        <SettingsSection title="Plans">
++          <Box direction="Column">
++            <Box style={{ paddingBottom: config.space.S200 }}>
++              <Text size="L400" style={{ flexGrow: 1 }} />
++              <Text size="L400" style={{ width: '30%' }}>
++                FREE
++              </Text>
++              <Text size="L400" style={{ width: '30%', color: color.Primary.Main }}>
++                RAYE PLUS · {plans.plus_prices.join(' or ')}
++              </Text>
++            </Box>
++            <Row label="Calls, video, DMs, encryption" free="Included" plus="Included" />
++            <Row
++              label="Screen sharing"
++              free={stream(plans.free.max_stream_quality)}
++              plus={stream(plans.plus.max_stream_quality)}
++            />
++            <Row
++              label="File uploads"
++              free={size(plans.free.max_upload_bytes)}
++              plus={size(plans.plus.max_upload_bytes)}
++            />
++            <Row
++              label="Attachment storage"
++              free={size(plans.free.storage_quota_bytes)}
++              plus={size(plans.plus.storage_quota_bytes)}
++            />
++            <Row
++              label="Animated avatar and banner"
++              free={yes(plans.free.animated_avatar)}
++              plus={yes(plans.plus.animated_avatar)}
++            />
++            <Row
++              label="Profile colors, decorations and effects"
++              free={yes(plans.free.profile_decorations)}
++              plus={yes(plans.plus.profile_decorations)}
++            />
++            <Row
++              label="Extra themes"
++              free={yes(plans.free.extra_themes)}
++              plus={yes(plans.plus.extra_themes)}
++            />
++            <Row label="Sparks" free={`${plans.free.sparks}`} plus={`${plans.plus.sparks}`} />
++          </Box>
++          <Text size="T200" style={{ color: raye.textMuted }}>
++            Stream quality adapts to what your computer and connection can actually capture, encode
++            and send. Prices in Canadian dollars. Purchasing is not open yet.
++          </Text>
++        </SettingsSection>
++      )}
++
++      <SettingsSection title="Raye Sparks — bring your community to life">
++        <SettingTile
++          before={<BadgeMark id="spark-supporter" size={28} />}
++          title={
++            mine?.tier === 'plus'
++              ? `${mine.sparks.total - mine.sparks.used} of ${mine.sparks.total} Sparks available`
++              : 'Sparks come with Raye Plus'
++          }
++          description={
++            plans
++              ? `Give Sparks to a community from its server menu. Community levels unlock at ${plans.spark_levels.join(
++                  ', '
++                )} Sparks. A Spark can move after ${plans.spark_cooldown_days} days.`
++              : undefined
++          }
++        />
++        {allocations.map((a) => (
++          <SettingTile
++            key={a.id}
++            title={a.community}
++            description={
++              a.released_at
++                ? `Given ${new Date(a.assigned_at).toLocaleDateString()}, taken back ${new Date(
++                    a.released_at
++                  ).toLocaleDateString()}`
++                : `Given ${new Date(a.assigned_at).toLocaleDateString()}`
++            }
++            after={
++              !a.released_at && (
++                <Button
++                  size="300"
++                  radii="300"
++                  variant="Secondary"
++                  fill="Soft"
++                  disabled={new Date(a.movable_at) > new Date()}
++                  title={
++                    new Date(a.movable_at) > new Date()
++                      ? `Movable from ${new Date(a.movable_at).toLocaleDateString()}`
++                      : undefined
++                  }
++                  onClick={() =>
++                    api('DELETE', `/api/sparks/${a.id}`)
++                      .then(load)
++                      .catch((e) => setErr(e?.code || 'error'))
++                  }
++                >
++                  <Text size="B300">Take back</Text>
++                </Button>
++              )
++            }
++          />
++        ))}
++        {err && (
++          <Text size="T200" style={{ color: color.Critical.Main }}>
++            {err}
++          </Text>
++        )}
++      </SettingsSection>
++      <Box style={{ height: toRem(8) }} />
 +    </SettingsPageFrame>
 +  );
 +}
@@ -12325,7 +12974,7 @@ index 9f17342..e3bc22e 100644
    };
  
 diff --git a/src/app/pages/client/ClientNonUIFeatures.tsx b/src/app/pages/client/ClientNonUIFeatures.tsx
-index ce952bf..c51d063 100644
+index ce952bf..70097fe 100644
 --- a/src/app/pages/client/ClientNonUIFeatures.tsx
 +++ b/src/app/pages/client/ClientNonUIFeatures.tsx
 @@ -3,9 +3,9 @@ import React, { ReactNode, useCallback, useEffect, useRef } from 'react';
@@ -12405,13 +13054,15 @@ index ce952bf..c51d063 100644
    );
  
    const playSound = useCallback(() => {
-@@ -223,6 +228,10 @@ function MessageNotifications() {
+@@ -223,6 +228,12 @@ function MessageNotifications() {
            username: getMemberDisplayName(room, sender) ?? getMxIdLocalPart(sender) ?? sender,
            roomId: room.roomId,
            eventId,
 +          excerpt: (() => {
-+            const body = mEvent.getContent().body;
-+            return typeof body === 'string' ? body.replace(/\s+/g, ' ').slice(0, 140) : 'New message';
++            const {body} = mEvent.getContent();
++            return typeof body === 'string'
++              ? body.replace(/\s+/g, ' ').slice(0, 140)
++              : 'New message';
 +          })(),
          });
        }
@@ -13535,7 +14186,7 @@ index 0000000..4699c75
 +  },
 +});
 diff --git a/src/app/pages/client/space/Space.tsx b/src/app/pages/client/space/Space.tsx
-index 2a7c619..d21204d 100644
+index 2a7c619..2925de5 100644
 --- a/src/app/pages/client/space/Space.tsx
 +++ b/src/app/pages/client/space/Space.tsx
 @@ -8,19 +8,19 @@ import React, {
@@ -13611,7 +14262,7 @@ index 2a7c619..d21204d 100644
  import { getViaServers } from '../../../plugins/via-servers';
  import { useSetting } from '../../../state/hooks/settings';
  import { settingsAtom } from '../../../state/settings';
-@@ -76,175 +65,137 @@ import {
+@@ -76,175 +65,142 @@ import {
    getRoomNotificationMode,
    useRoomsNotificationPreferencesContext,
  } from '../../../hooks/useRoomsNotificationPreferences';
@@ -13894,7 +14545,12 @@ index 2a7c619..d21204d 100644
 +
 +    return (
 +      <Menu ref={ref} tabIndex={-1} style={{ maxWidth: toRem(240), width: '100vw' }}>
-+        <ServerMenuItems open={onDialog} onMarkRead={handleMarkAsRead} close={requestClose} />
++        <ServerMenuItems
++          open={onDialog}
++          onMarkRead={handleMarkAsRead}
++          close={requestClose}
++          communityId={room.roomId}
++        />
 +      </Menu>
 +    );
 +  }
@@ -13904,7 +14560,7 @@ index 2a7c619..d21204d 100644
    const space = useSpace();
    const spaceName = useRoomName(space);
    const [menuAnchor, setMenuAnchor] = useState<RectCords>();
-@@ -265,18 +216,31 @@ function SpaceHeader() {
+@@ -265,18 +221,31 @@ function SpaceHeader() {
    return (
      <>
        <PageNavHeader>
@@ -13943,7 +14599,7 @@ index 2a7c619..d21204d 100644
          </Box>
        </PageNavHeader>
        {menuAnchor && (
-@@ -289,6 +253,7 @@ function SpaceHeader() {
+@@ -289,6 +258,7 @@ function SpaceHeader() {
              <FocusTrap
                focusTrapOptions={{
                  initialFocus: false,
@@ -13951,7 +14607,7 @@ index 2a7c619..d21204d 100644
                  returnFocusOnDeactivate: false,
                  onDeactivate: () => setMenuAnchor(undefined),
                  clickOutsideDeactivates: true,
-@@ -297,7 +262,11 @@ function SpaceHeader() {
+@@ -297,7 +267,11 @@ function SpaceHeader() {
                  escapeDeactivates: stopPropagation,
                }}
              >
@@ -13964,7 +14620,7 @@ index 2a7c619..d21204d 100644
              </FocusTrap>
            }
          />
-@@ -389,11 +358,14 @@ export function Space() {
+@@ -389,11 +363,14 @@ export function Space() {
  
    const tombstoneEvent = useStateEvent(space, StateEvent.RoomTombstone);
    const selectedRoomId = useSelectedRoom();
@@ -13981,7 +14637,7 @@ index 2a7c619..d21204d 100644
  
    const getRoom = useCallback(
      (rId: string): Room | undefined => {
-@@ -425,8 +397,13 @@ export function Space() {
+@@ -425,8 +402,13 @@ export function Space() {
      )
    );
  
@@ -13996,7 +14652,7 @@ index 2a7c619..d21204d 100644
      getScrollElement: () => scrollRef.current,
      estimateSize: () => 0,
      overscan: 10,
-@@ -441,7 +418,7 @@ export function Space() {
+@@ -441,7 +423,7 @@ export function Space() {
  
    return (
      <PageNav>
@@ -14005,7 +14661,7 @@ index 2a7c619..d21204d 100644
        <PageNavContent scrollRef={scrollRef}>
          <Box direction="Column" gap="300">
            {tombstoneEvent && (
-@@ -450,40 +427,6 @@ export function Space() {
+@@ -450,40 +432,6 @@ export function Space() {
                replacementRoomId={tombstoneEvent.getContent().replacement_room}
              />
            )}
@@ -14046,7 +14702,7 @@ index 2a7c619..d21204d 100644
            <NavCategory
              style={{
                height: virtualizer.getTotalSize(),
-@@ -491,7 +434,8 @@ export function Space() {
+@@ -491,7 +439,8 @@ export function Space() {
              }}
            >
              {virtualizer.getVirtualItems().map((vItem) => {
@@ -14056,7 +14712,7 @@ index 2a7c619..d21204d 100644
                const room = mx.getRoom(roomId);
                if (!room) return null;
  
-@@ -506,13 +450,32 @@ export function Space() {
+@@ -506,13 +455,32 @@ export function Space() {
                    >
                      <div style={{ paddingTop: vItem.index === 0 ? undefined : config.space.S400 }}>
                        <NavCategoryHeader>
@@ -14095,7 +14751,7 @@ index 2a7c619..d21204d 100644
                        </NavCategoryHeader>
                      </div>
                    </VirtualTile>
-@@ -521,20 +484,73 @@ export function Space() {
+@@ -521,20 +489,78 @@ export function Space() {
  
                return (
                  <VirtualTile virtualItem={vItem} key={vItem.index} ref={virtualizer.measureElement}>
@@ -14165,7 +14821,12 @@ index 2a7c619..d21204d 100644
          </Box>
        </PageNavContent>
 +      <SidebarVoiceFooter />
-+      <AdminDialog dialog={dialog} spaceName={space.name} onClose={() => setDialog(undefined)} />
++      <AdminDialog
++        dialog={dialog}
++        spaceName={space.name}
++        communityId={space.roomId}
++        onClose={() => setDialog(undefined)}
++      />
 +      {catMenu && (
 +        <CategoryMenu
 +          anchor={catMenu.anchor}

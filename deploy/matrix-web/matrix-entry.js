@@ -113,13 +113,16 @@ async function keepProfileSynced() {
     if (!me || me.banned || !me.csrf) return;
     const key = "raye_matrix_avatar_etag:" + uid;
     const prev = localStorage.getItem(key) || null;
+    // Never pass a non-null previous_avatar_etag when the session has no avatar_etag,
+    // so an older session can never wipe an already-synced Matrix avatar.
+    const safePrev = me.avatar_etag ? prev : null;
     const syncRes = await fetch("/api/matrix/sync-profile", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "x-raye-csrf": me.csrf,
       },
-      body: JSON.stringify({ matrix_token: token, previous_avatar_etag: prev }),
+      body: JSON.stringify({ matrix_token: token, previous_avatar_etag: safePrev }),
       cache: "no-store",
     });
     if (!syncRes.ok) return;

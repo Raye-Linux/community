@@ -302,13 +302,7 @@ pub async fn sync_profile(
                 }
             }
         }
-        (None, _) if req.previous_avatar_etag.is_some() => {
-            if let Ok(av_body) = serde_json::to_vec(&json!({ "avatar_url": "" })) {
-                if curl_request("PUT", &format!("{profile_base}/avatar_url"), Some(token), Some("application/json"), Some(&av_body)).await.is_ok() {
-                    avatar_synced = true;
-                }
-            }
-        }
+        // Do not wipe an existing Matrix avatar when v.avatar_etag is None (e.g. older OAuth session).
         _ => {}
     }
 

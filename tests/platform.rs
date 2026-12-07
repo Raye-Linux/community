@@ -45,6 +45,11 @@ async fn platform_owner_staff_scopes_and_self_promotion_are_enforced() {
     assert_eq!(app.req(&support, Method::GET, "/api/platform/state", None).await.0, StatusCode::OK);
 
     let (_, state) = app.req(&support, Method::GET, "/api/platform/state", None).await;
+    assert_eq!(state["role"], "support");
+    assert!(state["staff"].is_null());
+    let (_, owner_state) = app.req(&owner, Method::GET, "/api/platform/state", None).await;
+    assert_eq!(owner_state["role"], "platform_owner");
+    assert!(owner_state["staff"].as_array().unwrap().iter().any(|entry| entry["id"] == target.id.to_string()));
     assert!(state["audit"].as_array().unwrap().iter().any(|e| e["action"] == "platform_sanction"));
     let update = sqlx::query("UPDATE mod_log SET reason = 'tampered' WHERE scope = 'platform'").execute(&app.pool).await;
     assert!(update.is_err(), "audit must reject UPDATE");

@@ -1,8 +1,8 @@
 # Raye Safety Center — Phase A backend status
 
 Implemented in migration `0010_platform_safety.sql`, `src/platform.rs` and the auth integration.
-This is the security-sensitive backend phase. The proprietary Safety Center UI is intentionally
-not included in this checkpoint.
+The proprietary Safety Center consumes these endpoints. See the client handoff for workflows
+and remaining authorization work.
 
 ## Authority domains
 
@@ -36,7 +36,7 @@ before multiple independent communities are enabled.
 
 `platform_sanctions` supports:
 
-- warning (Trust & Safety and above);
+- warning (Support and above);
 - timed suspension (Trust & Safety and above);
 - permanent platform ban (Platform Administrator/Owner only).
 
@@ -47,12 +47,12 @@ media and messaging. Revocation is audit logged.
 
 Routes:
 
-- `GET /api/platform/state`
+- `GET /api/platform/state` (includes the caller’s platform role and the active staff roster for owners)
 - `POST /api/platform/sanctions/{account_id}`
 - `DELETE /api/platform/sanctions/id/{sanction_id}`
 - `PUT|DELETE /api/platform/staff/{account_id}`
 - `GET|POST /api/platform/cases`
-- `GET|POST /api/platform/reports`, `POST /api/platform/reports/{id}`
+- `GET /api/platform/reports`, `POST /api/platform/reports/{id}`
 - `GET|POST /api/platform/appeals`
 
 ## Cases, appeals and audit
@@ -87,7 +87,6 @@ All backend tests pass (62 tests after this phase).
 
 ## Not yet implemented
 
-- Safety Center / Platform Owner frontend;
 - community-scoped kick/ban/timeout/warning endpoints replacing the legacy primary-community
   moderation surface;
 - application/appeal decision UI and staff program workflows;

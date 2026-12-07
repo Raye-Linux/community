@@ -1,5 +1,5 @@
 // Same-origin front for the bench, like nginx in production:
-// /cinny/ static files, /_matrix/ -> Tuwunel, /api/ and /auth/ -> raye-community (with WebSockets).
+// /app/ static files, /_matrix/ -> Tuwunel, /api/ and /auth/ -> raye-community (with WebSockets).
 import http from 'node:http';
 import net from 'node:net';
 import fs from 'node:fs';
@@ -25,10 +25,18 @@ const server = http.createServer((req, res) => {
     req.pipe(p);
     return;
   }
-  if (req.url === '/' || req.url === '/cinny') return res.writeHead(302, { Location: '/cinny/' }).end();
-  const rel = decodeURIComponent(req.url.split('?')[0].replace(/^\/cinny\/?/, '')) || 'index.html';
-  let file = path.join(distDir, rel);
-  if (!file.startsWith(distDir) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(distDir, 'index.html');
+  const pathname = req.url.split('?')[0];
+  if (pathname === '/' || pathname === '/app') return res.writeHead(302, { Location: '/app/' }).end();
+  if (!pathname.startsWith('/app/')) return res.writeHead(404).end();
+  let file;
+  try {
+    file = path.resolve(distDir, decodeURIComponent(pathname.slice('/app/'.length)) || 'index.html');
+  } catch {
+    return res.writeHead(400).end();
+  }
+  if (!file.startsWith(distDir + path.sep) || !fs.statSync(file, { throwIfNoEntry: false })?.isFile()) {
+    return res.writeHead(404).end();
+  }
   res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
   fs.createReadStream(file).pipe(res);
 });

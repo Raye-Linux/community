@@ -19,12 +19,11 @@ Fast build: `npx vite build --base=/cinny/ --outDir DIR`, then copy `deploy/matr
 **Bench.** Start it with:
 
 ```sh
-E2E_USERS=12 python3 tools/e2e/harness.py target/debug/raye-community ~/.cache/raye-dev/tuwunel.deb DIST OUT -- hold
+E2E_USERS=12 python3 tools/e2e/harness.py target/debug/raye-community ~/.cache/raye-dev/tuwunel.deb DIST OUT
 ```
 
-Then run `node tools/e2e/tour.mjs OUT/context.json LABEL` (screenshots of every view), `run.mjs`
-scenarios, or `diag-video.mjs CTX [late]`. Run the node scripts from `~/.cache/raye-dev/e2e`
-(Playwright lives there).
+Use the proprietary client build as DIST. Run its browser checks against OUT/context.json.
+The historical capture scripts referenced below were replaced by the Raye client bench.
 
 ## Verified facts (do not re-investigate)
 - Type checking: upstream Cinny 4.12.8 does not type-check with its pinned TypeScript 4.9 against

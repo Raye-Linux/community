@@ -65,5 +65,7 @@ Complete production deployment and Discord cutover guide for Raye Community on M
   (coturn `use-auth-secret`); credentials are short-lived HMAC-SHA1.
 - **Web client:** everything is native in the Cinny patch (`src/app/features/raye-voice`);
   the old injected `raye-discord-suite.js` / `raye-server-settings.js` are gone.
-- **Bench:** `RAYE_COMMUNITY_TEST_DB=... python3 tools/e2e/harness.py BINARY tuwunel.deb DIST OUT -- smoke dm crud mesh:5 hybrid:10 failover:10`
-  (Playwright in `~/.cache/raye-dev/e2e`, or set `E2E_NODE_MODULES`).
+- **Bench:** `RAYE_COMMUNITY_TEST_DB=... python3 tools/e2e/harness.py BINARY tuwunel.deb DIST OUT`
+  with the proprietary client build as `DIST`. Run its `e2e/check.mjs` against
+  `OUT/context.json`. The bench serves `/app/` on loopback (Playwright in
+  `~/.cache/raye-dev/e2e`, or set `E2E_NODE_MODULES`).

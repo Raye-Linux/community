@@ -268,12 +268,26 @@ pub async fn list_cases(State(app): State<Shared>, Member(v): Member) -> Result<
 }
 
 pub async fn platform_state(State(app): State<Shared>, Member(v): Member) -> Result<Json<Value>> {
-    require(&app, &v, PlatformRole::Support).await?;
+    let role = require(&app, &v, PlatformRole::Support).await?;
+    let staff = if role == PlatformRole::Owner {
+        let rows: Vec<(Uuid, String, String)> = sqlx::query_as(
+            "SELECT m.account_id, m.name, p.role FROM platform_roles p
+             JOIN members m ON m.account_id = p.account_id
+             WHERE p.revoked_at IS NULL AND p.role <> 'platform_owner' AND m.account_id <> $1
+             ORDER BY m.name, m.account_id",
+        )
+        .bind(v.account_id)
+        .fetch_all(&app.db)
+        .await?;
+        Some(rows.into_iter().map(|(id, name, role)| json!({"id": id, "name": name, "role": role})).collect::<Vec<_>>())
+    } else {
+        None
+    };
     let members: i64 = sqlx::query_scalar("SELECT count(*) FROM members").fetch_one(&app.db).await?;
     let open_cases: i64 = sqlx::query_scalar("SELECT count(*) FROM moderation_cases WHERE status NOT IN ('closed','resolved')").fetch_one(&app.db).await?;
     let open_reports: i64 = sqlx::query_scalar("SELECT count(*) FROM reports WHERE status = 'open'").fetch_one(&app.db).await?;
     let audit: Vec<Value> = sqlx::query_as::<_, (i64,Uuid,Option<Uuid>,String,String,Value,OffsetDateTime)>("SELECT id,actor_id,target_account,action,reason,details,created_at FROM mod_log WHERE scope = 'platform' ORDER BY id DESC LIMIT 100").fetch_all(&app.db).await?.into_iter().map(|r| json!({"id":r.0,"actor_id":r.1,"target_account":r.2,"action":r.3,"reason":r.4,"details":r.5,"created_at":crate::auth::rfc3339(r.6)})).collect();
-    Ok(Json(json!({"members": members, "open_cases": open_cases, "open_reports": open_reports, "audit": audit})))
+    Ok(Json(json!({"role": role.as_str(), "staff": staff, "members": members, "open_cases": open_cases, "open_reports": open_reports, "audit": audit})))
 }
 
 

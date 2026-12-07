@@ -30,14 +30,14 @@ ROOMS = ("rules", "welcome", "announcements", "release-notes", "videos", "roadma
 #   "dev-mod"  -> developer, moderator, staff, admin
 CATEGORIES = (
     ("welcome-hub", "Welcome", "public", None, (
-        ("rules", "rules", "Read these before you post.", "public", 75, None),
-        ("welcome", "welcome", "Say hi to newcomers in the chat channels.", "public", 75, None),
+        ("rules", "rules", "Read these before you post.", "public", 60, None),
+        ("welcome", "welcome", "Say hi to newcomers in the chat channels.", "public", 60, None),
     )),
     ("news", "News", "public", None, (
-        ("announcements", "announcements", "News about Raye Linux.", "public", 75, None),
-        ("release-notes", "release-notes", "What changed in each version.", "public", 75, None),
-        ("videos", "videos", "New Raye Linux videos.", "public", 75, None),
-        ("roadmap", "roadmap", "What is coming to Raye Linux, kept up to date.", "public", 75, None),
+        ("announcements", "announcements", "News about Raye Linux.", "public", 60, None),
+        ("release-notes", "release-notes", "What changed in each version.", "public", 60, None),
+        ("videos", "videos", "New Raye Linux videos.", "public", 60, None),
+        ("roadmap", "roadmap", "What is coming to Raye Linux, kept up to date.", "public", 60, None),
     )),
     ("community", "Community", "public", None, (
         ("general", "general", "Chat about Raye Linux and anything else, within the rules.", "public", 0, None),
@@ -45,11 +45,11 @@ CATEGORIES = (
         ("media", "media", "Screenshots, setups, clips and memes. Show off your Raye desktop! Keep it clean.", "public", 0, None),
         ("show-your-desktop", "show-your-desktop", "Share your Raye Linux desktop customization and setup.", "public", 0, None),
         ("off-topic", "off-topic", "Anything else, within the rules.", "public", 0, None),
-        ("join-the-team", "join-the-team", "Want to help build Raye Linux? Apply at https://rayelinux.com/en/join-us", "public", 75, None),
+        ("join-the-team", "join-the-team", "Want to help build Raye Linux? Apply at https://rayelinux.com/en/join-us", "public", 60, None),
     )),
     ("help-hub", "Help", "public", None, (
         ("help", "help", "Ask for help: what you did, what you expected, what happened. Raye Assistant answers here.", "public", 0, None),
-        ("faq", "faq", "Common questions about Raye Linux.", "public", 75, None),
+        ("faq", "faq", "Common questions about Raye Linux.", "public", 60, None),
         ("support", "support", "Private tickets with the Raye Team. Type !ticket <subject> to open a private support ticket.", "public", 0, None),
     )),
     ("feedback", "Feedback", "public", None, (
@@ -71,9 +71,9 @@ CATEGORIES = (
     )),
     ("tickets-space", "Tickets", "private", "mod", ()),
     ("logs-space", "Logs", "private", "mod", (
-        ("server-logs", "server-logs", "Members, roles, rooms and moderation audit logs.", "private", 75, "mod"),
-        ("bot-actions", "bot-actions", "What the staff bot did, and who asked.", "private", 75, "mod"),
-        ("ticket-logs", "ticket-logs", "Support ticket openings, closings and transcripts.", "private", 75, "mod"),
+        ("server-logs", "server-logs", "Members, roles, rooms and moderation audit logs.", "private", 60, "mod"),
+        ("bot-actions", "bot-actions", "What the staff bot did, and who asked.", "private", 60, "mod"),
+        ("ticket-logs", "ticket-logs", "Support ticket openings, closings and transcripts.", "private", 60, "mod"),
     )),
     ("team-space", "Team", "private", "team", (
         ("team", "team", "Raye Team & Contributors.", "private", 0, "team"),

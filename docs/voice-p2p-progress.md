@@ -95,3 +95,6 @@ The replacement client lives in `~/raye/community-client` (private, remote
 `Raye-Linux/community-client`, not pushed). Its README holds the status and the Cinny removal
 plan. Cinny stays deployed until that client passes acceptance; administration UI and key
 backup are the main gaps. Storage lifecycle server side: `src/media.rs` (see `docs/raye-plus.md`).
+
+## Handoff
+See `~/raye/community-client/docs/HANDOFF.md` (2026-12-07): encryption recovery and the storage purge are verified; next are the administration UI (Sonnet) and streaming uploads (Opus).

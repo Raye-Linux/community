@@ -435,3 +435,117 @@ window.addEventListener("hashchange", openSignIn);
     mountBanner();
   }
 })();
+
+// Notify open web, PWA, and desktop clients whenever a new Raye Community build is deployed.
+(function initUpdateNotifier() {
+  const CHECK_INTERVAL_MS = 3 * 60 * 1000;
+  let initialBuild = null;
+  let shownForBuild = null;
+
+  async function fetchBuildId() {
+    try {
+      const res = await fetch("/cinny/version.json?t=" + Date.now(), { cache: "no-store" });
+      if (!res.ok) return null;
+      const data = await res.json();
+      return data && data.build ? String(data.build) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function showUpdateToast(newBuild) {
+    if (shownForBuild === newBuild || !document.body) return;
+    shownForBuild = newBuild;
+
+    const existing = document.getElementById("raye-update-toast");
+    if (existing) existing.remove();
+
+    const isFr = (navigator.language || "").toLowerCase().startsWith("fr");
+    const toast = document.createElement("div");
+    toast.id = "raye-update-toast";
+    toast.setAttribute("role", "status");
+    Object.assign(toast.style, {
+      position: "fixed",
+      top: "calc(12px + env(safe-area-inset-top, 0px))",
+      left: "50%",
+      transform: "translateX(-50%)",
+      zIndex: "2147483647",
+      background: "linear-gradient(135deg, #211b33 0%, #161421 100%)",
+      border: "1px solid rgba(141, 85, 255, 0.65)",
+      borderRadius: "999px",
+      padding: "8px 10px 8px 14px",
+      boxShadow: "0 10px 28px rgba(0, 0, 0, 0.55)",
+      color: "#f2f1f5",
+      fontFamily: "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+      fontSize: "13px",
+      display: "flex",
+      alignItems: "center",
+      gap: "10px",
+      maxWidth: "calc(100vw - 24px)",
+    });
+
+    const msg = document.createElement("span");
+    msg.textContent = isFr
+      ? "Mise à jour Raye Community disponible"
+      : "Raye Community update available";
+    msg.style.fontWeight = "600";
+
+    const reloadBtn = document.createElement("button");
+    reloadBtn.type = "button";
+    reloadBtn.textContent = isFr ? "Actualiser" : "Reload";
+    Object.assign(reloadBtn.style, {
+      background: "#7b3cff",
+      color: "#ffffff",
+      border: "none",
+      borderRadius: "999px",
+      padding: "5px 12px",
+      fontSize: "12.5px",
+      fontWeight: "600",
+      cursor: "pointer",
+      whiteSpace: "nowrap",
+    });
+    reloadBtn.addEventListener("click", () => {
+      location.reload();
+    });
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.textContent = "×";
+    closeBtn.setAttribute("aria-label", isFr ? "Fermer" : "Dismiss");
+    Object.assign(closeBtn.style, {
+      background: "transparent",
+      border: "none",
+      color: "#9d99b0",
+      fontSize: "18px",
+      lineHeight: "1",
+      padding: "0 4px",
+      cursor: "pointer",
+    });
+    closeBtn.addEventListener("click", () => toast.remove());
+
+    toast.appendChild(msg);
+    toast.appendChild(reloadBtn);
+    toast.appendChild(closeBtn);
+    document.body.appendChild(toast);
+  }
+
+  async function checkForUpdate() {
+    const build = await fetchBuildId();
+    if (!build) return;
+    if (initialBuild === null) {
+      initialBuild = build;
+      return;
+    }
+    if (build !== initialBuild) {
+      showUpdateToast(build);
+    }
+  }
+
+  checkForUpdate();
+  window.setInterval(checkForUpdate, CHECK_INTERVAL_MS);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      checkForUpdate();
+    }
+  });
+})();

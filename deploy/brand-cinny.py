@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import re
 import sys
+import time
 
 dist = Path(sys.argv[1])
 config = dist / "config.json"
@@ -72,6 +73,11 @@ for asset in (dist / "assets").glob("*.css"):
     css = re.sub(r"#[0-9a-fA-F]{6}(?![\da-fA-F])",
                  lambda match: palette.get(match[0].lower(), match[0]), css)
     asset.write_text(css)
+
+# Write build version stamp so open web/PWA/desktop clients can prompt users to reload on updates.
+(dist / "version.json").write_text(
+    json.dumps({"build": str(int(time.time()))}, indent=2) + "\n"
+)
 
 # Strip sourcemaps so upstream filenames and dependencies are not exposed in DevTools.
 for smap in dist.rglob("*.map"):

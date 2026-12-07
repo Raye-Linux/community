@@ -89,3 +89,9 @@ scenarios, or `diag-video.mjs CTX [late]`. Run the node scripts from `~/.cache/r
   - failover:8: see above.
 - Tour (`OUT/tour/after`, 26 views): no horizontal overflow, composer always visible, no legacy
   overlay elements.
+
+## Proprietary client (2026-12-07)
+The replacement client lives in `~/raye/community-client` (private, remote
+`Raye-Linux/community-client`, not pushed). Its README holds the status and the Cinny removal
+plan. Cinny stays deployed until that client passes acceptance; administration UI and key
+backup are the main gaps. Storage lifecycle server side: `src/media.rs` (see `docs/raye-plus.md`).

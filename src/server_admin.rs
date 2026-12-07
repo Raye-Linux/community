@@ -1163,19 +1163,27 @@ pub async fn refresh_metadata(app: &Shared, token: &str) -> Result<()> {
 
 /// Refreshes in the background when stale; waits for it when nothing is known yet.
 pub async fn ensure_metadata(app: &Shared) {
+    use std::sync::atomic::Ordering::Relaxed;
+    static FIRST: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let Some(token) = app.config.matrix_admin_token.clone() else { return };
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
-    let last = app.meta_refreshed_at.load(std::sync::atomic::Ordering::Relaxed);
+    let last = app.meta_refreshed_at.load(Relaxed);
     if now - last < META_REFRESH_SECS {
         return;
     }
-    // Claim the refresh so concurrent requests do not start their own.
-    app.meta_refreshed_at.store(now, std::sync::atomic::Ordering::Relaxed);
     if last == 0 {
+        // Nothing known yet: everyone waits for the one first refresh, otherwise
+        // concurrent requests would read an empty table and refuse valid joins.
+        let _first = FIRST.lock().await;
+        if app.meta_refreshed_at.load(Relaxed) != 0 {
+            return;
+        }
         if let Err(e) = refresh_metadata(app, &token).await {
             tracing::warn!(?e, "channel metadata refresh failed");
         }
     } else {
+        // Claim the refresh so concurrent requests do not start their own.
+        app.meta_refreshed_at.store(now, Relaxed);
         let app = app.clone();
         tokio::spawn(async move {
             if let Err(e) = refresh_metadata(&app, &token).await {

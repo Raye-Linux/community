@@ -73,9 +73,11 @@ pub fn router(state: Shared) -> Router {
         routes = routes.route("/api/matrix/token", post(matrix::token));
     }
     routes
+        .route("/api/auth/state", post(auth::issue_state))
         .route("/api/auth/ticket", post(auth::exchange))
         .route("/api/auth/signout", post(auth::signout))
         .route("/api/me", get(auth::me))
+        .route("/api/stats", get(matrix::stats))
         .route("/api/ws", get(ws::upgrade))
         .route("/api/channels", get(chat::channels).post(chat::create_channel))
         .route("/api/channels/{id}/messages", get(chat::history).post(chat::post_message))

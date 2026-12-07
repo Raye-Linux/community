@@ -25,7 +25,41 @@ const PREFIX: &str = "raye-";
 
 // Every new member is offered these rooms. Include only public rooms.
 const WELCOME_ROOMS: &[&str] = &[
-    "raye-linux", "announcements", "general", "help", "ideas", "off-topic",
+    "raye-linux",
+    "rules",
+    "welcome",
+    "announcements",
+    "release-notes",
+    "videos",
+    "roadmap",
+    "general",
+    "general-fr",
+    "media",
+    "show-your-desktop",
+    "off-topic",
+    "join-the-team",
+    "help",
+    "faq",
+    "support",
+    "bugs",
+    "ideas",
+    "game-optimization-requests",
+    "gaming",
+    "windows-apps",
+    "development",
+    "public-beta",
+];
+
+// Public sub-spaces (categories) matching the Discord server layout.
+const WELCOME_SUBSPACES: &[&str] = &[
+    "welcome-hub",
+    "news",
+    "community",
+    "help-hub",
+    "feedback",
+    "gaming-apps",
+    "development-hub",
+    "beta-program",
 ];
 
 #[derive(Serialize)]
@@ -36,6 +70,15 @@ pub struct TokenGrant {
     token: String,
     rooms: &'static [&'static str],
     first_sign_in: bool,
+    subspaces: &'static [&'static str],
+    role: String,
+    badges: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    avatar_etag: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    avatar_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    avatar_token: Option<String>,
 }
 
 /// The name's letters and digits in lowercase, `.`/`_`/`-` kept, the rest
@@ -108,12 +151,41 @@ pub async fn token(State(app): State<Shared>, Member(v): Member) -> Result<Json<
     }
     let (localpart, first_sign_in) = localpart_of(&app, v.account_id, &v.name).await?;
     let token = jwt(key, &localpart, OffsetDateTime::now_utc().unix_timestamp());
+    let avatar_url = v.avatar_token.as_ref().map(|_| format!("{}/v1/community/avatar", app.config.account_url));
     Ok(Json(TokenGrant {
         display_name: v.name,
         localpart,
         token,
         rooms: WELCOME_ROOMS,
         first_sign_in,
+        subspaces: WELCOME_SUBSPACES,
+        role: v.role.as_str().to_owned(),
+        badges: v.badges,
+        avatar_etag: v.avatar_etag,
+        avatar_url,
+        avatar_token: v.avatar_token,
+    }))
+}
+
+#[derive(Serialize)]
+pub struct CommunityStats {
+    ok: bool,
+    name: &'static str,
+    members: i64,
+    matrix_members: i64,
+    url: String,
+}
+
+/// Public community counters for rayelinux.com (replaces Discord invite stats).
+pub async fn stats(State(app): State<Shared>) -> Result<Json<CommunityStats>> {
+    let (members,): (i64,) = sqlx::query_as("SELECT count(*) FROM members").fetch_one(&app.db).await?;
+    let (matrix_members,): (i64,) = sqlx::query_as("SELECT count(*) FROM matrix_users").fetch_one(&app.db).await?;
+    Ok(Json(CommunityStats {
+        ok: true,
+        name: "Raye Linux",
+        members: members.max(matrix_members),
+        matrix_members,
+        url: app.config.base_url.clone(),
     }))
 }
 

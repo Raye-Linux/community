@@ -163,8 +163,54 @@
   }
 
   function signedOut() {
-    const go = el("button", { on: { click: () => { location.href = "/auth/start"; } } }, t("signin"));
+    const go = el("button", {
+      on: {
+        click: () => {
+          sessionStorage.removeItem("raye_community_signed_out");
+          location.href = "/auth/start";
+        },
+      },
+    }, t("signin"));
     show(card(t("title"), t("welcome"), [go]));
+  }
+
+  function requestDesktopTicket(state) {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (ticket) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        delete window.__rayeDesktopTicket;
+        resolve(typeof ticket === "string" && ticket ? ticket : null);
+      };
+      const timer = setTimeout(() => finish(null), 5000);
+      window.__rayeDesktopTicket = finish;
+      location.href = "raye-community-auth://ticket?state=" + encodeURIComponent(state);
+    });
+  }
+
+  async function tryAutoConnect() {
+    if (sessionStorage.getItem("raye_community_signed_out") === "1") return false;
+    if (navigator.userAgent.includes("RayeCommunityDesktop")) {
+      try {
+        const res = await api("POST", "/api/auth/state");
+        const ticket = res && res.state ? await requestDesktopTicket(res.state) : null;
+        if (ticket) {
+          await api("POST", "/api/auth/ticket", { ticket });
+          return true;
+        }
+      } catch (e) { /* fall through to silent browser SSO or button */ }
+    }
+    const qs = new URLSearchParams(location.search);
+    if (qs.get("silent") === "1") {
+      history.replaceState(null, "", "/");
+      return false;
+    }
+    if (sessionStorage.getItem("raye_community_silent_tried") === "1") return false;
+    sessionStorage.setItem("raye_community_silent_tried", "1");
+    location.href = "/auth/start?silent=1";
+    return "redirected";
   }
 
   function bannedCard(me) {
@@ -175,6 +221,7 @@
   }
 
   async function signout() {
+    sessionStorage.setItem("raye_community_signed_out", "1");
     try { await api("POST", "/api/auth/signout"); } catch (e) { /* the cookie is gone either way */ }
     if (S.ws) S.ws.close();
     S.me = null;
@@ -185,14 +232,31 @@
   // fragment, which never reaches a server log. It is removed from the
   // address at once, then posted.
   async function callback() {
-    const ticket = new URLSearchParams(location.hash.slice(1)).get("ticket");
+    const params = new URLSearchParams(location.hash.slice(1));
+    const ticket = params.get("ticket");
+    const silent = params.get("silent") === "1";
     const matrix = sessionStorage.getItem("raye_matrix_signin") === "1";
     sessionStorage.removeItem("raye_matrix_signin");
     history.replaceState(null, "", "/");
+    if (silent && !ticket) {
+      if (matrix) {
+        location.replace("/matrix-sign-in?silent=1");
+        return;
+      }
+      return signedOut();
+    }
     show(card(t("title"), t("signingIn")));
-    if (!ticket) return signedOut();
+    if (!ticket) {
+      if (matrix) {
+        location.replace("/matrix-sign-in");
+        return;
+      }
+      return signedOut();
+    }
     try {
       await api("POST", "/api/auth/ticket", { ticket });
+      sessionStorage.removeItem("raye_community_signed_out");
+      sessionStorage.removeItem("raye_community_silent_tried");
       if (matrix) {
         location.replace("/matrix-sign-in?complete");
         return;
@@ -208,7 +272,12 @@
   async function start() {
     let me;
     try { me = await api("GET", "/api/me"); } catch (e) {
-      if (e.status === 401) return signedOut();
+      if (e.status === 401) {
+        const auto = await tryAutoConnect();
+        if (auto === true) return start();
+        if (auto === "redirected") return;
+        return signedOut();
+      }
       return show(card(t("title"), t("error"), [el("button", { on: { click: start } }, t("retry"))]));
     }
     S.me = me;

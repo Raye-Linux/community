@@ -34,15 +34,11 @@ html = html.replace("</head>", """<link rel="icon" href="/cinny/raye-logo.png">
     <meta name="apple-mobile-web-app-title" content="Raye Community">
     <meta name="mobile-web-app-capable" content="yes">
     <style>
+      html { background: #18171d; }
       html, body, #root {
         height: 100dvh;
         overscroll-behavior-x: none;
         -webkit-tap-highlight-color: transparent;
-      }
-      @media (max-width: 1124px) {
-        [class*="MembersDrawer_MembersDrawer__"] {
-          width: 100% !important;
-        }
       }
     </style>
     <script src="/cinny/matrix-entry.js"></script>
@@ -55,24 +51,14 @@ if manifest.exists():
     settings.update(name="Raye Community", short_name="Raye Community",
                     description="The official community for Raye Linux.",
                     start_url="/cinny/", scope="/cinny/", display="standalone",
-                    theme_color="#121116", background_color="#121116",
+                    theme_color="#18171d", background_color="#18171d",
                     icons=[
                         {"src": "/cinny/raye-logo.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
                         {"src": "/cinny/raye-logo.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
                     ])
     manifest.write_text(json.dumps(settings, indent=2) + "\n")
 
-# These colors are from Cinny's v4.12.8 dark theme and Raye's web/app.css.
-palette = {
-    "#1a1a1a": "#121116", "#262626": "#17161b", "#333333": "#1b1a20",
-    "#404040": "#222128", "#f2f2f2": "#f2f1f5", "#bdb6ec": "#b28cff",
-    "#b2aae9": "#8d55ff", "#ada3e8": "#7b3cff", "#413c65": "#35245c",
-}
-for asset in (dist / "assets").glob("*.css"):
-    css = asset.read_text()
-    css = re.sub(r"#[0-9a-fA-F]{6}(?![\da-fA-F])",
-                 lambda match: palette.get(match[0].lower(), match[0]), css)
-    asset.write_text(css)
+# Colors live in the patched theme (src/colors.css.ts, Raye Night).
 
 # Write build version stamp so open web/PWA/desktop clients can prompt users to reload on updates.
 (dist / "version.json").write_text(

@@ -653,12 +653,55 @@ index 0e7fb74..9beb72b 100644
                    />
                  </Modal>
 diff --git a/src/app/components/user-profile/UserRoomProfile.tsx b/src/app/components/user-profile/UserRoomProfile.tsx
-index 78d201e..af7f75e 100644
+index 78d201e..dd4a75a 100644
 --- a/src/app/components/user-profile/UserRoomProfile.tsx
 +++ b/src/app/components/user-profile/UserRoomProfile.tsx
-@@ -78,24 +78,8 @@ export function UserRoomProfile({ userId }: UserRoomProfileProps) {
+@@ -2,14 +2,14 @@ import { Box, Button, config, Icon, Icons, Text } from 'folds';
+ import React from 'react';
+ import { useNavigate } from 'react-router-dom';
+ import { UserHero, UserHeroName } from './UserHero';
+-import { getMxIdServer, mxcUrlToHttp } from '../../utils/matrix';
++import { mxcUrlToHttp } from '../../utils/matrix';
+ import { getMemberAvatarMxc, getMemberDisplayName } from '../../utils/room';
+ import { useMatrixClient } from '../../hooks/useMatrixClient';
+ import { useMediaAuthentication } from '../../hooks/useMediaAuthentication';
+ import { usePowerLevels } from '../../hooks/usePowerLevels';
+ import { useRoom } from '../../hooks/useRoom';
+ import { useUserPresence } from '../../hooks/useUserPresence';
+-import { IgnoredUserAlert, MutualRoomsChip, OptionsChip, ServerChip, ShareChip } from './UserChips';
++import { IgnoredUserAlert, MutualRoomsChip, OptionsChip } from './UserChips';
+ import { useCloseUserRoomProfile } from '../../state/hooks/userRoomProfile';
+ import { PowerChip } from './PowerChip';
+ import { UserInviteAlert, UserBanAlert, UserModeration, UserKickAlert } from './UserModeration';
+@@ -22,6 +22,7 @@ import { useMemberPowerCompare } from '../../hooks/useMemberPowerCompare';
+ import { CreatorChip } from './CreatorChip';
+ import { getDirectCreatePath, withSearchParam } from '../../pages/pathUtils';
+ import { DirectCreateSearchParams } from '../../pages/paths';
++import { BadgeRow, useBadges } from '../../features/raye-voice/Badges';
+ 
+ type UserRoomProfileProps = {
+   userId: string;
+@@ -51,13 +52,12 @@ export function UserRoomProfile({ userId }: UserRoomProfileProps) {
+ 
+   const member = room.getMember(userId);
+   const membership = useMembership(room, userId);
+-
+-  const server = getMxIdServer(userId);
+   const displayName = getMemberDisplayName(room, userId);
+   const avatarMxc = getMemberAvatarMxc(room, userId);
+   const avatarUrl = (avatarMxc && mxcUrlToHttp(mx, avatarMxc, useAuthentication)) ?? undefined;
+ 
+   const presence = useUserPresence(userId);
++  const rayeBadges = useBadges(userId);
+ 
+   const handleMessage = () => {
+     closeUserRoomProfile();
+@@ -76,31 +76,40 @@ export function UserRoomProfile({ userId }: UserRoomProfileProps) {
+       />
+       <Box direction="Column" gap="500" style={{ padding: config.space.S400 }}>
          <Box direction="Column" gap="400">
-           <Box gap="400" alignItems="Start">
+-          <Box gap="400" alignItems="Start">
++          <Box direction="Column" gap="200">
              <UserHeroName displayName={displayName} userId={userId} />
 -            {userId !== myUserId && (
 -              <Box shrink="No">
@@ -674,6 +717,7 @@ index 78d201e..af7f75e 100644
 -                </Button>
 -              </Box>
 -            )}
++            <BadgeRow badges={rayeBadges.badges} />
            </Box>
            <Box alignItems="Center" gap="200" wrap="Wrap">
 -            {server && <ServerChip server={server} />}
@@ -681,6 +725,35 @@ index 78d201e..af7f75e 100644
              {creator ? <CreatorChip /> : <PowerChip userId={userId} />}
              {userId !== myUserId && <MutualRoomsChip userId={userId} />}
              {userId !== myUserId && <OptionsChip userId={userId} />}
+           </Box>
+         </Box>
++        {rayeBadges.memberSince && (
++          <Box direction="Column" gap="100">
++            <Text size="L400" style={{ textTransform: 'uppercase', opacity: 0.7 }}>
++              Member since
++            </Text>
++            <Text size="T300">{new Date(rayeBadges.memberSince).toLocaleDateString()}</Text>
++          </Box>
++        )}
++        {userId !== myUserId && (
++          <Box gap="200">
++            <Button
++              size="300"
++              radii="300"
++              variant="Primary"
++              fill="Soft"
++              onClick={handleMessage}
++              before={<Icon size="100" src={Icons.Message} />}
++              data-testid="profile-message"
++              style={{ flexGrow: 1 }}
++            >
++              <Text size="B300">Message</Text>
++            </Button>
++          </Box>
++        )}
+         {ignored && <IgnoredUserAlert />}
+         {member && membership === Membership.Ban && (
+           <UserBanAlert
 diff --git a/src/app/features/lobby/SpaceHierarchy.tsx b/src/app/features/lobby/SpaceHierarchy.tsx
 index 280b8a5..5e82f5a 100644
 --- a/src/app/features/lobby/SpaceHierarchy.tsx
@@ -914,76 +987,460 @@ index ed3eaff..c86d2b4 100644
          </Box>
          {options}
          {after}
+diff --git a/src/app/features/raye-voice/Badges.tsx b/src/app/features/raye-voice/Badges.tsx
+new file mode 100644
+index 0000000..4091e5c
+--- /dev/null
++++ b/src/app/features/raye-voice/Badges.tsx
+@@ -0,0 +1,258 @@
++import React, { ReactNode, useEffect, useState } from 'react';
++import { Box, Text, Tooltip, TooltipProvider, toRem } from 'folds';
++import { api } from './api';
++
++export type Badge = {
++  id: string;
++  name: string;
++  description: string;
++  level: number;
++  awarded_at?: string | null;
++};
++
++// Raye Plus milestones (1, 3, 6 months, 1, 2, 3, 5 years): one hue each, same mark.
++const PLUS_TONES = [
++  '#B28CFF',
++  '#C9A3FF',
++  '#9B7BFF',
++  '#7FA8FF',
++  '#5FD1C8',
++  '#F3C25B',
++  '#FF8FB1',
++  '#FFFFFF',
++];
++
++// 16 px marks on a 16 px grid, filled shapes with a 1.5 px detail stroke.
++const MARKS: Record<string, (level: number) => { color: string; body: ReactNode }> = {
++  founder: () => ({ color: '#F3C25B', body: <path d="M2 12.5 3 5l3 3 2-4.5L10 8l3-3 1 7.5Z" /> }),
++  'raye-staff': () => ({
++    color: '#8D55FF',
++    body: <path d="M8 1.5 14.5 13H1.5Zm0 4.2L4.6 11.5h6.8Z" fillRule="evenodd" />,
++  }),
++  moderator: () => ({
++    color: '#4E8FF7',
++    body: <path d="M8 1.5 13.5 3.5v4c0 3.4-2.3 5.9-5.5 7-3.2-1.1-5.5-3.6-5.5-7v-4Z" />,
++  }),
++  developer: () => ({
++    color: '#5BC0EB',
++    body: (
++      <path
++        d="M5.5 4 1.8 8l3.7 4M10.5 4l3.7 4-3.7 4M9.2 2.8 6.8 13.2"
++        fill="none"
++        stroke="currentColor"
++        strokeWidth={1.6}
++        strokeLinecap="round"
++        strokeLinejoin="round"
++      />
++    ),
++  }),
++  contributor: () => ({
++    color: '#3EC47A',
++    body: (
++      <path d="M8 14s-5.5-3.3-5.5-7.2A3 3 0 0 1 8 4.6a3 3 0 0 1 5.5 2.2C13.5 10.7 8 14 8 14Z" />
++    ),
++  }),
++  'bug-hunter': () => ({
++    color: '#F08A4B',
++    body: (
++      <>
++        <ellipse cx="8" cy="9" rx="3.6" ry="4.5" />
++        <path
++          d="M5.5 4.5 4 2.8M10.5 4.5 12 2.8M4.4 8H1.8M11.6 8h2.6M4.6 11.5l-2 1.5M11.4 11.5l2 1.5"
++          fill="none"
++          stroke="currentColor"
++          strokeWidth={1.4}
++          strokeLinecap="round"
++        />
++      </>
++    ),
++  }),
++  verified: () => ({
++    color: '#4E8FF7',
++    body: (
++      <>
++        <path d="m8 1 1.8 1.4 2.3-.2.7 2.2 1.9 1.3-.8 2.2.8 2.2-1.9 1.3-.7 2.2-2.3-.2L8 15l-1.8-1.4-2.3.2-.7-2.2-1.9-1.3.8-2.2-.8-2.2 1.9-1.3.7-2.2 2.3.2Z" />
++        <path
++          d="m5.4 8.2 1.8 1.8 3.5-3.6"
++          fill="none"
++          stroke="#fff"
++          strokeWidth={1.6}
++          strokeLinecap="round"
++          strokeLinejoin="round"
++        />
++      </>
++    ),
++  }),
++  'community-partner': () => ({
++    color: '#7A6CF0',
++    body: (
++      <path
++        d="M6 4.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Zm4 0a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z"
++        fill="none"
++        stroke="currentColor"
++        strokeWidth={1.8}
++      />
++    ),
++  }),
++  'raye-plus': (level) => ({
++    color: PLUS_TONES[Math.min(level, PLUS_TONES.length - 1)],
++    body: (
++      <>
++        <path d="M8 .8 14.2 4.4v7.2L8 15.2 1.8 11.6V4.4Z" />
++        <path d="M8 4.2 9 7l2.8 1L9 9l-1 2.8L7 9 4.2 8 7 7Z" fill="#17161B" />
++      </>
++    ),
++  }),
++  'spark-supporter': () => ({
++    color: '#FF73C6',
++    body: <path d="M8 1 9.6 6.4 15 8l-5.4 1.6L8 15l-1.6-5.4L1 8l5.4-1.6Z" />,
++  }),
++  'early-supporter': () => ({
++    color: '#F7A44A',
++    body: (
++      <>
++        <path d="M2 11.5a6 6 0 0 1 12 0Z" />
++        <path
++          d="M8 1.8v2.4M2.9 4.4l1.6 1.6M13.1 4.4l-1.6 1.6M1 14h14"
++          fill="none"
++          stroke="currentColor"
++          strokeWidth={1.5}
++          strokeLinecap="round"
++        />
++      </>
++    ),
++  }),
++  'early-member': () => ({
++    color: '#57C785',
++    body: (
++      <>
++        <path
++          d="M8 14.5V8"
++          fill="none"
++          stroke="currentColor"
++          strokeWidth={1.6}
++          strokeLinecap="round"
++        />
++        <path d="M8 8.5C8 5 5.8 3 2.5 3c0 3.4 2.1 5.5 5.5 5.5ZM8 7c0-2.8 1.9-4.5 5.5-4.5C13.5 5.3 11.5 7 8 7Z" />
++      </>
++    ),
++  }),
++};
++
++const PLUS_MILESTONE_NAMES = [
++  'Raye Plus',
++  '1 month',
++  '3 months',
++  '6 months',
++  '1 year',
++  '2 years',
++  '3 years',
++  '5 years',
++];
++
++export function BadgeMark({
++  id,
++  level = 0,
++  size = 18,
++}: {
++  id: string;
++  level?: number;
++  size?: number;
++}) {
++  const mark = MARKS[id]?.(level);
++  if (!mark) return null;
++  return (
++    <svg
++      width={size}
++      height={size}
++      viewBox="0 0 16 16"
++      fill="currentColor"
++      style={{ color: mark.color, flexShrink: 0 }}
++      aria-hidden
++    >
++      {mark.body}
++    </svg>
++  );
++}
++
++export function badgeTitle(b: Badge): string {
++  if (b.id === 'raye-plus' && b.level > 0)
++    return `Raye Plus · ${PLUS_MILESTONE_NAMES[b.level] ?? ''}`;
++  if (b.id === 'bug-hunter' && b.level > 0) return `${b.name} · ${'I'.repeat(b.level)}`;
++  return b.name;
++}
++
++const cache = new Map<string, Promise<{ badges: Badge[]; member_since?: string }>>();
++
++/** Badges a member shows on their profile, from the Community server. */
++export function useBadges(mxid: string): { badges: Badge[]; memberSince?: string } {
++  const [data, setData] = useState<{ badges: Badge[]; memberSince?: string }>({ badges: [] });
++  useEffect(() => {
++    let alive = true;
++    let p = cache.get(mxid);
++    if (!p) {
++      p = api<{ badges: Badge[]; member_since?: string }>(
++        'GET',
++        `/api/badges/by-mxid/${encodeURIComponent(mxid)}`
++      ).catch(() => ({ badges: [] }));
++      cache.set(mxid, p);
++      window.setTimeout(() => cache.delete(mxid), 60000);
++    }
++    p.then((r) => alive && setData({ badges: r.badges, memberSince: r.member_since }));
++    return () => {
++      alive = false;
++    };
++  }, [mxid]);
++  return data;
++}
++
++export function BadgeRow({ badges, size = 18 }: { badges: Badge[]; size?: number }) {
++  if (badges.length === 0) return null;
++  return (
++    <Box
++      alignItems="Center"
++      gap="100"
++      wrap="Wrap"
++      data-testid="badge-row"
++      role="list"
++      aria-label="Badges"
++    >
++      {badges.map((b) => (
++        <TooltipProvider
++          key={b.id}
++          position="Top"
++          offset={4}
++          tooltip={
++            <Tooltip style={{ maxWidth: toRem(220) }}>
++              <Text size="T300" style={{ fontWeight: 600 }}>
++                {badgeTitle(b)}
++              </Text>
++              <Text size="T200">{b.description}</Text>
++              {b.awarded_at && (
++                <Text size="T200">{new Date(b.awarded_at).toLocaleDateString()}</Text>
++              )}
++            </Tooltip>
++          }
++        >
++          {(ref) => (
++            <button
++              ref={ref as React.Ref<HTMLButtonElement>}
++              type="button"
++              aria-label={badgeTitle(b)}
++              style={{
++                display: 'inline-flex',
++                padding: 2,
++                borderRadius: 4,
++                border: 'none',
++                background: 'none',
++                cursor: 'default',
++              }}
++            >
++              <BadgeMark id={b.id} level={b.level} size={size} />
++            </button>
++          )}
++        </TooltipProvider>
++      ))}
++    </Box>
++  );
++}
+diff --git a/src/app/features/raye-voice/CallWorkspace.css.ts b/src/app/features/raye-voice/CallWorkspace.css.ts
+new file mode 100644
+index 0000000..e56eeee
+--- /dev/null
++++ b/src/app/features/raye-voice/CallWorkspace.css.ts
+@@ -0,0 +1,79 @@
++import { style } from '@vanilla-extract/css';
++import { color, config, toRem } from 'folds';
++import { raye } from '../../../colors.css';
++
++// The call stage stays dark in both themes, like a video player.
++export const Stage = style({
++  position: 'relative',
++  flexGrow: 1,
++  minHeight: 0,
++  minWidth: 0,
++  display: 'flex',
++  flexDirection: 'column',
++  background: raye.stage,
++  color: '#F2F1F6',
++});
++
++export const TileActions = style({
++  position: 'absolute',
++  right: config.space.S200,
++  top: config.space.S200,
++  display: 'flex',
++  gap: config.space.S100,
++  opacity: 0,
++  transition: 'opacity 100ms ease',
++});
++
++export const Tile = style({
++  position: 'relative',
++  borderRadius: toRem(8),
++  overflow: 'hidden',
++  background: raye.tile,
++  aspectRatio: '16 / 9',
++  minWidth: 0,
++  outline: 'none',
++  selectors: {
++    '&[data-speaking=true]::after': {
++      content: '""',
++      position: 'absolute',
++      inset: 0,
++      borderRadius: 'inherit',
++      boxShadow: `inset 0 0 0 2px ${raye.speaking}`,
++      pointerEvents: 'none',
++    },
++    '&:focus-visible': { boxShadow: `0 0 0 2px ${color.Other.FocusRing}` },
++  },
++});
++
++export const TileActionsVisible = style({
++  selectors: {
++    [`${Tile}:hover &, ${Tile}:focus-within &`]: { opacity: 1 },
++  },
++});
++
++export const NameTag = style({
++  position: 'absolute',
++  left: config.space.S200,
++  bottom: config.space.S200,
++  maxWidth: `calc(100% - ${toRem(16)})`,
++  display: 'flex',
++  alignItems: 'center',
++  gap: toRem(4),
++  padding: `${toRem(2)} ${toRem(8)}`,
++  borderRadius: toRem(4),
++  background: 'rgba(0, 0, 0, 0.6)',
++  color: '#fff',
++});
++
++export const ToolButton = style({
++  width: toRem(48),
++  height: toRem(48),
++  borderRadius: '50%',
++});
++
++export const ToolGroup = style({
++  display: 'flex',
++  alignItems: 'center',
++  borderRadius: toRem(24),
++  background: raye.tile,
++});
 diff --git a/src/app/features/raye-voice/CallWorkspace.tsx b/src/app/features/raye-voice/CallWorkspace.tsx
 new file mode 100644
-index 0000000..c18308a
+index 0000000..15a76e7
 --- /dev/null
 +++ b/src/app/features/raye-voice/CallWorkspace.tsx
-@@ -0,0 +1,293 @@
-+import React, { useRef, useState } from 'react';
+@@ -0,0 +1,615 @@
++import React, { ReactNode, useRef, useState } from 'react';
 +import { Room } from 'matrix-js-sdk';
-+import { Box, Button, Icon, IconButton, Icons, Menu, MenuItem, PopOut, RectCords, Text, color, config, toRem } from 'folds';
++import classNames from 'classnames';
++import {
++  Box,
++  Button,
++  Icon,
++  IconButton,
++  IconSrc,
++  Icons,
++  Line,
++  Menu,
++  MenuItem,
++  PopOut,
++  RectCords,
++  Text,
++  Tooltip,
++  TooltipProvider,
++  config,
++} from 'folds';
 +import FocusTrap from 'focus-trap-react';
 +import { useAtomValue } from 'jotai';
 +import { useRoomName } from '../../hooks/useRoomMeta';
-+import { stopPropagation } from '../../utils/keyboard';
-+import { callEngine, callStateAtom, Participant, PeerInfo } from './callStore';
++import { escapeCloses } from '../../utils/keyboard';
++import { darkTheme, rayeNightTokens } from '../../../colors.css';
++import { callEngine, callStateAtom, Participant, PeerInfo, voicePrefsAtom } from './callStore';
 +import { feedAtom, respondRing } from './feed';
-+import { GREEN, MxAvatar, PeerBadges, ParticipantMenu, RED, StatsInspector, VideoView, qualityColor, transportLabel } from './components';
++import { MxAvatar, PeerBadges, ParticipantMenu, StatsInspector, VideoView } from './components';
++import { DeviceLists, listDevices } from './deviceManager';
 +import { t } from './i18n';
 +import { SCREEN_PRESETS, clampPreset } from './qualityAdapter';
 +import { useVoiceParticipants } from './VoiceChannelItem';
++import * as css from './CallWorkspace.css';
 +
 +type Tile = { key: string; p: PeerInfo; live?: Participant; stream?: MediaStream; screen: boolean };
 +
-+function TileView({ tile, roomId, spotlight, onSpotlight }: { tile: Tile; roomId: string; spotlight: boolean; onSpotlight: () => void }) {
++function Tip({
++  label,
++  children,
++}: {
++  label: string;
++  children: (ref: React.Ref<HTMLButtonElement>) => React.ReactElement;
++}) {
++  return (
++    <TooltipProvider
++      position="Top"
++      offset={6}
++      tooltip={
++        <Tooltip>
++          <Text size="T200">{label}</Text>
++        </Tooltip>
++      }
++    >
++      {(ref) => children(ref as React.Ref<HTMLButtonElement>)}
++    </TooltipProvider>
++  );
++}
++
++function TileView({
++  tile,
++  roomId,
++  spotlight,
++  onSpotlight,
++}: {
++  tile: Tile;
++  roomId: string;
++  spotlight: boolean;
++  onSpotlight: () => void;
++}) {
 +  const ref = useRef<HTMLDivElement>(null);
 +  const [menu, setMenu] = useState<RectCords>();
 +  const { p } = tile;
 +  return (
 +    <div
 +      ref={ref}
++      className={css.Tile}
 +      data-testid="call-tile"
 +      data-peer={p.peer_id}
++      data-video={tile.stream ? 'true' : undefined}
 +      data-speaking={p.speaking && !tile.screen ? 'true' : undefined}
 +      onDoubleClick={() => ref.current?.requestFullscreen?.().catch(() => undefined)}
 +      onContextMenu={(e) => {
 +        e.preventDefault();
 +        setMenu({ x: e.clientX, y: e.clientY, width: 0, height: 0 });
 +      }}
-+      style={{
-+        position: 'relative',
-+        borderRadius: config.radii.R400,
-+        overflow: 'hidden',
-+        background: color.SurfaceVariant.Container,
-+        aspectRatio: '16 / 9',
-+        boxShadow: p.speaking && !tile.screen ? `0 0 0 3px ${GREEN}` : `0 0 0 1px ${color.SurfaceVariant.ContainerLine}`,
-+        transition: 'box-shadow 120ms',
-+        minWidth: 0,
-+        gridColumn: spotlight ? '1 / -1' : undefined,
-+      }}
++      style={{ gridColumn: spotlight ? '1 / -1' : undefined }}
 +    >
 +      {tile.stream ? (
-+        <VideoView stream={tile.stream} mirror={!!tile.live?.self && !tile.screen} contain={tile.screen} />
++        <VideoView
++          stream={tile.stream}
++          mirror={!!tile.live?.self && !tile.screen}
++          contain={tile.screen}
++        />
 +      ) : (
 +        <Box alignItems="Center" justifyContent="Center" style={{ width: '100%', height: '100%' }}>
 +          <MxAvatar mxid={p.mxid} name={p.name} size="500" speaking={p.speaking} />
 +        </Box>
 +      )}
-+      <Box
-+        alignItems="Center"
-+        gap="100"
-+        style={{
-+          position: 'absolute',
-+          left: config.space.S200,
-+          bottom: config.space.S200,
-+          maxWidth: 'calc(100% - 80px)',
-+          padding: `${toRem(2)} ${toRem(8)}`,
-+          borderRadius: toRem(6),
-+          background: 'rgba(0,0,0,0.6)',
-+          color: '#fff',
-+        }}
-+      >
++      <div className={css.NameTag}>
 +        {tile.screen && <Icon size="50" src={Icons.ScreenShare} />}
 +        <Text size="T200" truncate>
 +          {p.name}
@@ -991,120 +1448,347 @@ index 0000000..c18308a
 +        </Text>
 +        {!tile.screen && <PeerBadges p={p} />}
 +        {tile.live?.stale && <Text size="T200">· {t('reconnecting')}</Text>}
-+      </Box>
-+      <Box gap="100" style={{ position: 'absolute', right: config.space.S200, top: config.space.S200 }}>
-+        <IconButton size="300" radii="300" variant="Secondary" fill="Soft" onClick={onSpotlight} aria-label={t('spotlight')} aria-pressed={spotlight}>
++      </div>
++      <div className={classNames(css.TileActions, css.TileActionsVisible)}>
++        <IconButton
++          size="300"
++          radii="300"
++          variant="Secondary"
++          fill="Soft"
++          onClick={onSpotlight}
++          aria-label={t('spotlight')}
++          aria-pressed={spotlight}
++        >
 +          <Icon size="50" src={spotlight ? Icons.ArrowDropTop : Icons.Category} />
 +        </IconButton>
-+        <IconButton size="300" radii="300" variant="Secondary" fill="Soft" onClick={() => ref.current?.requestFullscreen?.().catch(() => undefined)} aria-label={t('fullscreen')}>
++        <IconButton
++          size="300"
++          radii="300"
++          variant="Secondary"
++          fill="Soft"
++          onClick={() => ref.current?.requestFullscreen?.().catch(() => undefined)}
++          aria-label={t('fullscreen')}
++        >
 +          <Icon size="50" src={Icons.External} />
 +        </IconButton>
-+      </Box>
-+      {menu && <ParticipantMenu p={p} roomId={roomId} anchor={menu} onClose={() => setMenu(undefined)} />}
++      </div>
++      {menu && (
++        <ParticipantMenu p={p} roomId={roomId} anchor={menu} onClose={() => setMenu(undefined)} />
++      )}
 +    </div>
 +  );
 +}
 +
-+function ScreenButton() {
-+  const call = useAtomValue(callStateAtom);
-+  const [anchor, setAnchor] = useState<RectCords>();
++function ToolMenu({
++  anchor,
++  onClose,
++  children,
++}: {
++  anchor: RectCords;
++  onClose: () => void;
++  children: ReactNode;
++}) {
 +  return (
-+    <Box>
-+      <IconButton
-+        size="400"
-+        radii="300"
-+        variant={call.screen ? 'Success' : 'SurfaceVariant'}
-+        fill="Soft"
-+        disabled={!call.perms.can_screen}
-+        onClick={() => (call.screen ? callEngine.stopScreen() : callEngine.startScreen())}
-+        aria-label={call.screen ? t('stopShare') : t('shareScreen')}
-+        aria-pressed={call.screen}
-+        style={{ borderTopRightRadius: 0, borderBottomRightRadius: 0 }}
-+      >
-+        <Icon src={Icons.ScreenShare} />
-+      </IconButton>
-+      <IconButton
-+        size="400"
-+        radii="300"
-+        variant={call.screen ? 'Success' : 'SurfaceVariant'}
-+        fill="Soft"
-+        disabled={!call.perms.can_screen}
-+        onClick={(e) => setAnchor(e.currentTarget.getBoundingClientRect())}
-+        aria-label={t('screenQuality')}
-+        style={{ borderTopLeftRadius: 0, borderBottomLeftRadius: 0, width: toRem(24) }}
-+      >
-+        <Icon size="50" src={Icons.ChevronTop} />
-+      </IconButton>
-+      {anchor && (
-+        <PopOut
-+          anchor={anchor}
-+          position="Top"
-+          align="Center"
-+          content={
-+            <FocusTrap focusTrapOptions={{ initialFocus: false, returnFocusOnDeactivate: false, onDeactivate: () => setAnchor(undefined), clickOutsideDeactivates: true, escapeDeactivates: stopPropagation }}>
-+              <Menu style={{ padding: config.space.S100 }}>
-+                <Text size="L400" style={{ padding: config.space.S200 }}>
-+                  {t('screenQuality')}
-+                </Text>
-+                {SCREEN_PRESETS.map((p) => {
-+                  const allowed = clampPreset(p.id, call.limits.max_video_quality).id === p.id;
-+                  return (
-+                    <MenuItem
-+                      key={p.id}
-+                      size="300"
-+                      radii="300"
-+                      disabled={!allowed}
-+                      aria-pressed={call.screenPreset === p.id}
-+                      after={call.screenPreset === p.id ? <Icon size="50" src={Icons.Check} /> : undefined}
-+                      onClick={() => {
-+                        callEngine.setScreenPreset(p.id);
-+                        setAnchor(undefined);
-+                      }}
-+                    >
-+                      <Text size="T300">{p.label}</Text>
-+                    </MenuItem>
-+                  );
-+                })}
-+              </Menu>
-+            </FocusTrap>
-+          }
-+        />
-+      )}
-+    </Box>
++    <PopOut
++      anchor={anchor}
++      position="Top"
++      align="Center"
++      offset={8}
++      content={
++        <FocusTrap
++          focusTrapOptions={{
++            initialFocus: false,
++            returnFocusOnDeactivate: false,
++            onDeactivate: onClose,
++            clickOutsideDeactivates: true,
++            escapeDeactivates: escapeCloses,
++          }}
++        >
++          <Menu style={{ padding: config.space.S100, maxWidth: '90vw' }}>{children}</Menu>
++        </FocusTrap>
++      }
++    />
 +  );
 +}
 +
-+export function CallControlBar() {
++/** A round toolbar button with an optional chevron that opens a menu. */
++function SplitTool({
++  label,
++  icon,
++  active,
++  danger,
++  disabled,
++  onClick,
++  menuLabel,
++  menu,
++}: {
++  label: string;
++  icon: IconSrc;
++  active?: boolean;
++  danger?: boolean;
++  disabled?: boolean;
++  onClick: () => void;
++  menuLabel?: string;
++  menu?: (close: () => void) => ReactNode;
++}) {
++  const [anchor, setAnchor] = useState<RectCords>();
++  let variant: 'Critical' | 'Primary' | 'Secondary' = 'Secondary';
++  if (danger) variant = 'Critical';
++  else if (active) variant = 'Primary';
++  return (
++    <div className={css.ToolGroup}>
++      <Tip label={label}>
++        {(ref) => (
++          <IconButton
++            ref={ref}
++            className={css.ToolButton}
++            radii="Pill"
++            variant={variant}
++            fill="Soft"
++            disabled={disabled}
++            onClick={onClick}
++            aria-label={label}
++            aria-pressed={active || danger}
++          >
++            <Icon src={icon} filled={active} />
++          </IconButton>
++        )}
++      </Tip>
++      {menu && menuLabel && (
++        <Tip label={menuLabel}>
++          {(ref) => (
++            <IconButton
++              ref={ref}
++              size="300"
++              radii="Pill"
++              variant="Secondary"
++              fill="None"
++              disabled={disabled}
++              onClick={(e: React.MouseEvent<HTMLButtonElement>) =>
++                setAnchor(e.currentTarget.getBoundingClientRect())
++              }
++              aria-label={menuLabel}
++              style={{ marginRight: 4 }}
++            >
++              <Icon size="50" src={Icons.ChevronTop} />
++            </IconButton>
++          )}
++        </Tip>
++      )}
++      {anchor && menu && (
++        <ToolMenu anchor={anchor} onClose={() => setAnchor(undefined)}>
++          {menu(() => setAnchor(undefined))}
++        </ToolMenu>
++      )}
++    </div>
++  );
++}
++
++function DeviceMenu({ close }: { close: () => void }) {
++  const prefs = useAtomValue(voicePrefsAtom);
++  const [devices, setDevices] = useState<DeviceLists>();
++  if (!devices) listDevices().then(setDevices);
++  const section = (
++    title: string,
++    list: MediaDeviceInfo[],
++    current: string,
++    pick: (id: string) => void
++  ) => (
++    <>
++      <Text
++        size="L400"
++        style={{
++          padding: `${config.space.S200} ${config.space.S200} ${config.space.S100}`,
++          opacity: 0.7,
++        }}
++      >
++        {title}
++      </Text>
++      {[
++        { deviceId: 'default', label: t('default') } as MediaDeviceInfo,
++        ...list.filter((d) => d.deviceId && d.deviceId !== 'default'),
++      ].map((d) => (
++        <MenuItem
++          key={d.deviceId}
++          size="300"
++          radii="300"
++          aria-pressed={current === d.deviceId}
++          after={current === d.deviceId ? <Icon size="50" src={Icons.Check} /> : undefined}
++          onClick={() => {
++            pick(d.deviceId);
++            close();
++          }}
++        >
++          <Text size="T300" truncate style={{ maxWidth: 280 }}>
++            {d.label || d.deviceId.slice(0, 8)}
++          </Text>
++        </MenuItem>
++      ))}
++    </>
++  );
++  if (!devices) return null;
++  return (
++    <>
++      {section(t('inputDevice'), devices.inputs, prefs.input, (id) =>
++        callEngine.setPrefs({ input: id })
++      )}
++      <Line size="300" />
++      {section(t('outputDevice'), devices.outputs, prefs.output, (id) =>
++        callEngine.setPrefs({ output: id })
++      )}
++    </>
++  );
++}
++
++function QualityMenu({ close }: { close: () => void }) {
++  const call = useAtomValue(callStateAtom);
++  return (
++    <>
++      <Text size="L400" style={{ padding: config.space.S200, opacity: 0.7 }}>
++        {t('screenQuality')}
++      </Text>
++      {SCREEN_PRESETS.map((p) => {
++        const allowed = clampPreset(p.id, call.limits.max_video_quality).id === p.id;
++        return (
++          <MenuItem
++            key={p.id}
++            size="300"
++            radii="300"
++            disabled={!allowed}
++            aria-pressed={call.screenPreset === p.id}
++            after={call.screenPreset === p.id ? <Icon size="50" src={Icons.Check} /> : undefined}
++            onClick={() => {
++              callEngine.setScreenPreset(p.id);
++              close();
++            }}
++          >
++            <Text size="T300">{p.label}</Text>
++          </MenuItem>
++        );
++      })}
++    </>
++  );
++}
++
++export function CallControlBar({ stageRef }: { stageRef?: React.RefObject<HTMLDivElement> }) {
 +  const call = useAtomValue(callStateAtom);
 +  const [stats, setStats] = useState(false);
 +  return (
-+    <Box justifyContent="Center" alignItems="Center" gap="200" wrap="Wrap" style={{ padding: config.space.S300 }} data-testid="call-controls">
-+      <IconButton size="400" radii="300" variant={call.muted ? 'Critical' : 'SurfaceVariant'} fill="Soft" onClick={() => callEngine.setMuted(!call.muted)} aria-label={call.muted ? t('unmute') : t('mute')} aria-pressed={call.muted}>
-+        <Icon src={call.muted ? Icons.MicMute : Icons.Mic} />
-+      </IconButton>
-+      <IconButton size="400" radii="300" variant={call.deafened ? 'Critical' : 'SurfaceVariant'} fill="Soft" onClick={() => callEngine.setDeafened(!call.deafened)} aria-label={call.deafened ? t('undeafen') : t('deafen')} aria-pressed={call.deafened}>
-+        <Icon src={call.deafened ? Icons.HeadphoneMute : Icons.Headphone} />
-+      </IconButton>
-+      <IconButton size="400" radii="300" variant={call.camera ? 'Success' : 'SurfaceVariant'} fill="Soft" disabled={!call.perms.can_video} onClick={() => callEngine.toggleCamera(!call.camera)} aria-label={call.camera ? t('cameraOff') : t('camera')} aria-pressed={call.camera}>
-+        <Icon src={call.camera ? Icons.VideoCamera : Icons.VideoCameraMute} />
-+      </IconButton>
-+      <ScreenButton />
-+      <IconButton size="400" radii="300" variant="SurfaceVariant" fill="Soft" onClick={() => setStats(true)} aria-label={t('liveStats')}>
-+        <Icon src={Icons.Info} />
-+      </IconButton>
-+      <Button size="400" radii="300" variant="Critical" fill="Solid" onClick={() => callEngine.leave()} before={<Icon size="100" src={Icons.PhoneDown} filled />} aria-label={t('disconnect')}>
-+        <Text size="B400">{t('disconnect')}</Text>
-+      </Button>
++    <Box
++      alignItems="Center"
++      gap="200"
++      shrink="No"
++      style={{ padding: `${config.space.S300} ${config.space.S400}` }}
++      data-testid="call-controls"
++    >
++      <Box grow="Yes" basis="No" />
++      <Box alignItems="Center" justifyContent="Center" gap="200" wrap="Wrap">
++        <SplitTool
++          label={call.muted ? t('unmute') : t('mute')}
++          icon={call.muted ? Icons.MicMute : Icons.Mic}
++          danger={call.muted}
++          onClick={() => callEngine.setMuted(!call.muted)}
++          menuLabel={t('devices')}
++          menu={(close) => <DeviceMenu close={close} />}
++        />
++        <SplitTool
++          label={call.deafened ? t('undeafen') : t('deafen')}
++          icon={call.deafened ? Icons.HeadphoneMute : Icons.Headphone}
++          danger={call.deafened}
++          onClick={() => callEngine.setDeafened(!call.deafened)}
++        />
++        <SplitTool
++          label={call.camera ? t('cameraOff') : t('camera')}
++          icon={call.camera ? Icons.VideoCamera : Icons.VideoCameraMute}
++          active={call.camera}
++          disabled={!call.perms.can_video}
++          onClick={() => callEngine.toggleCamera(!call.camera)}
++        />
++        <SplitTool
++          label={call.screen ? t('stopShare') : t('shareScreen')}
++          icon={Icons.ScreenShare}
++          active={call.screen}
++          disabled={!call.perms.can_screen}
++          onClick={() => (call.screen ? callEngine.stopScreen() : callEngine.startScreen())}
++          menuLabel={t('screenQuality')}
++          menu={(close) => <QualityMenu close={close} />}
++        />
++        <Tip label={t('disconnect')}>
++          {(ref) => (
++            <Button
++                ref={ref}
++                className={css.ToolButton}
++                radii="Pill"
++                variant="Critical"
++                fill="Solid"
++                onClick={() => callEngine.leave()}
++                aria-label={t('disconnect')}
++                data-testid="call-disconnect"
++                style={{ padding: 0, justifyContent: 'center' }}
++              >
++                <Icon src={Icons.PhoneDown} filled />
++              </Button>
++          )}
++        </Tip>
++      </Box>
++      <Box grow="Yes" basis="No" justifyContent="End" gap="100">
++        <Tip label={t('liveStats')}>
++          {(ref) => (
++            <IconButton
++              ref={ref}
++              radii="300"
++              variant="Secondary"
++              fill="None"
++              onClick={() => setStats(true)}
++              aria-label={t('liveStats')}
++            >
++              <Icon size="100" src={Icons.Info} />
++            </IconButton>
++          )}
++        </Tip>
++        {stageRef && (
++          <Tip label={t('fullscreen')}>
++            {(ref) => (
++              <IconButton
++                ref={ref}
++                radii="300"
++                variant="Secondary"
++                fill="None"
++                onClick={() =>
++                  (document.fullscreenElement
++                    ? document.exitFullscreen()
++                    : stageRef.current?.requestFullscreen()
++                  )?.catch(() => undefined)
++                }
++                aria-label={t('fullscreen')}
++              >
++                <Icon size="100" src={Icons.External} />
++              </IconButton>
++            )}
++          </Tip>
++        )}
++      </Box>
 +      {stats && <StatsInspector onClose={() => setStats(false)} />}
 +    </Box>
 +  );
 +}
 +
-+export function CallWorkspace({ room, chatOpen, onToggleChat, compact }: { room: Room; chatOpen: boolean; onToggleChat: () => void; compact?: boolean }) {
++export function CallWorkspace({
++  room,
++  chatOpen,
++  onToggleChat,
++  compact,
++}: {
++  room: Room;
++  chatOpen: boolean;
++  onToggleChat: () => void;
++  compact?: boolean;
++}) {
 +  const call = useAtomValue(callStateAtom);
 +  const feed = useAtomValue(feedAtom);
 +  const name = useRoomName(room);
 +  const people = useVoiceParticipants(room.roomId);
++  const stageRef = useRef<HTMLDivElement>(null);
 +  const [spot, setSpot] = useState<string>();
 +  const here = call.roomId === room.roomId && call.status !== 'idle';
 +  const meta = feed.meta[room.roomId];
@@ -1115,112 +1799,260 @@ index 0000000..c18308a
 +  people.forEach((p) => {
 +    const live = here ? call.participants.find((x) => x.peer_id === p.peer_id) : undefined;
 +    tiles.push({ key: p.peer_id, p, live, stream: live?.camera, screen: false });
-+    if (live?.screenStream) tiles.push({ key: `${p.peer_id}:screen`, p, live, stream: live.screenStream, screen: true });
++    if (live?.screenStream)
++      tiles.push({ key: `${p.peer_id}:screen`, p, live, stream: live.screenStream, screen: true });
 +  });
-+  const ordered = spot ? [...tiles.filter((x) => x.key === spot), ...tiles.filter((x) => x.key !== spot)] : tiles;
-+  const q = qualityColor(call.stats.rttMs, call.stats.lossPct);
-+  const cols = ordered.length <= 1 ? 1 : ordered.length <= 4 ? 2 : ordered.length <= 9 ? 3 : 4;
++  // A screen share takes the spotlight unless the person picked another tile.
++  const autoSpot = tiles.find((x) => x.screen)?.key;
++  const focus = spot ?? (tiles.length > 2 ? autoSpot : undefined);
++  const ordered = focus
++    ? [...tiles.filter((x) => x.key === focus), ...tiles.filter((x) => x.key !== focus)]
++    : tiles;
++  let cols = 4;
++  if (ordered.length <= 1) cols = 1;
++  else if (ordered.length <= 4) cols = 2;
++  else if (ordered.length <= 9) cols = 3;
++  let outgoingText = t('missedCall');
++  if (outgoing?.state === 'ringing') outgoingText = t('calling');
++  else if (outgoing?.state === 'declined') outgoingText = t('callDeclined');
 +
 +  return (
-+    <Box grow="Yes" direction="Column" style={{ minHeight: 0, minWidth: 0, background: color.Background.Container }} data-testid="call-workspace">
-+      <Box alignItems="Center" gap="200" wrap="Wrap" style={{ padding: `${config.space.S200} ${config.space.S400}` }}>
-+        <Icon size="200" src={Icons.VolumeHigh} />
-+        <Text size="H5" truncate style={{ minWidth: 0 }}>
-+          {name}
-+        </Text>
-+        <Text size="T300" priority="300">
-+          {people.length} {t('connectedCount')}
-+        </Text>
-+        {here && call.status === 'connected' && (
-+          <Text
-+            size="L400"
-+            title={transportLabel(call.transport)}
-+            data-testid="topology-badge"
-+            style={{ padding: `${toRem(2)} ${toRem(8)}`, borderRadius: toRem(10), background: color.SurfaceVariant.Container }}
-+          >
-+            <span style={{ color: q }}>●</span> {call.plan.mode === 'hybrid_forward' ? 'Hybrid' : 'P2P'} · {Math.round(call.stats.rttMs)} ms
-+          </Text>
-+        )}
-+        <Box grow="Yes" />
-+        {!compact && (
-+        <Button size="300" radii="300" variant="Secondary" fill="Soft" onClick={onToggleChat} before={<Icon size="100" src={Icons.Message} filled={chatOpen} />} aria-pressed={chatOpen}>
-+          <Text size="B300">{chatOpen ? t('closeChat') : t('openChat')}</Text>
-+        </Button>
-+        )}
-+      </Box>
++    <div
++      ref={stageRef}
++      className={classNames(css.Stage, darkTheme, rayeNightTokens)}
++      data-testid="call-workspace"
++      aria-label={name}
++    >
++      {!compact && (
++        <Box
++          justifyContent="End"
++          shrink="No"
++          style={{
++            position: 'absolute',
++            top: config.space.S300,
++            right: config.space.S300,
++            zIndex: 1,
++          }}
++        >
++          <Tip label={chatOpen ? t('closeChat') : t('openChat')}>
++            {(ref) => (
++              <IconButton
++                ref={ref}
++                radii="300"
++                variant="Secondary"
++                fill="Soft"
++                onClick={onToggleChat}
++                aria-label={chatOpen ? t('closeChat') : t('openChat')}
++                aria-pressed={chatOpen}
++              >
++                <Icon size="100" src={Icons.Message} filled={chatOpen} />
++              </IconButton>
++            )}
++          </Tip>
++        </Box>
++      )}
 +      {outgoing && (
-+        <Box alignItems="Center" justifyContent="Center" gap="300" style={{ padding: config.space.S200 }} data-testid="outgoing-call">
-+          <Text size="T300">{outgoing.state === 'ringing' ? t('calling') : outgoing.state === 'declined' ? t('callDeclined') : t('missedCall')}</Text>
++        <Box
++          alignItems="Center"
++          justifyContent="Center"
++          gap="300"
++          shrink="No"
++          style={{ padding: config.space.S300 }}
++          data-testid="outgoing-call"
++        >
++          <Text size="T300">{outgoingText}</Text>
 +          {outgoing.state === 'ringing' && (
-+            <Button size="300" radii="300" variant="Critical" fill="Soft" onClick={() => respondRing('cancel', outgoing.call_id)}>
++            <Button
++              size="300"
++              radii="300"
++              variant="Critical"
++              fill="Soft"
++              onClick={() => respondRing('cancel', outgoing.call_id)}
++            >
 +              <Text size="B300">{t('cancel')}</Text>
 +            </Button>
 +          )}
 +        </Box>
 +      )}
-+      <Box grow="Yes" style={{ minHeight: 0, overflowY: 'auto', padding: config.space.S400 }}>
++      <Box
++        grow="Yes"
++        style={{
++          minHeight: 0,
++          overflowY: 'auto',
++          padding: compact
++            ? config.space.S300
++            : `${config.space.S700} ${config.space.S400} ${config.space.S200}`,
++        }}
++      >
 +        {ordered.length === 0 ? (
 +          <Box grow="Yes" direction="Column" alignItems="Center" justifyContent="Center" gap="300">
-+            <Icon size="600" src={Icons.VolumeHigh} />
-+            <Text size="T400">{t('noOneHere')}</Text>
++            <Text size="H3">{name}</Text>
++            <Text size="T300" style={{ opacity: 0.7 }}>
++              {t('noOneHere')}
++            </Text>
 +          </Box>
 +        ) : (
 +          <div
 +            style={{
 +              display: 'grid',
-+              gridTemplateColumns: compact ? 'repeat(auto-fit, minmax(180px, 300px))' : `repeat(${cols}, minmax(0, 1fr))`,
++              gridTemplateColumns: compact
++                ? 'repeat(auto-fit, minmax(180px, 300px))'
++                : `repeat(${cols}, minmax(0, 1fr))`,
 +              justifyContent: 'center',
-+              gap: config.space.S300,
++              gap: config.space.S200,
 +              width: '100%',
++              maxWidth: cols === 1 && !focus ? 960 : undefined,
++              margin: '0 auto',
 +              alignContent: 'center',
 +            }}
 +          >
 +            {ordered.map((tile) => (
-+              <TileView key={tile.key} tile={tile} roomId={room.roomId} spotlight={spot === tile.key} onSpotlight={() => setSpot(spot === tile.key ? undefined : tile.key)} />
++              <TileView
++                key={tile.key}
++                tile={tile}
++                roomId={room.roomId}
++                spotlight={focus === tile.key}
++                onSpotlight={() => setSpot(focus === tile.key ? '' : tile.key)}
++              />
 +            ))}
 +          </div>
 +        )}
 +      </Box>
 +      {here ? (
-+        <CallControlBar />
++        <CallControlBar stageRef={compact ? undefined : stageRef} />
 +      ) : (
-+        <Box justifyContent="Center" style={{ padding: config.space.S400 }}>
-+          <Box gap="200">
-+            <Button size="400" radii="300" variant="Success" fill="Solid" disabled={!canJoin} onClick={() => callEngine.join(room.roomId)} before={<Icon size="100" src={Icons.Phone} filled />} data-testid="join-voice">
-+              <Text size="B400">{t('joinVoice')}</Text>
++        <Box justifyContent="Center" gap="200" shrink="No" style={{ padding: config.space.S400 }}>
++          <Button
++            size="400"
++            radii="300"
++            variant="Success"
++            fill="Solid"
++            disabled={!canJoin}
++            onClick={() => callEngine.join(room.roomId)}
++            before={<Icon size="100" src={Icons.Phone} filled />}
++            data-testid="join-voice"
++          >
++            <Text size="B400">{t('joinVoice')}</Text>
++          </Button>
++          {compact && (
++            <Button
++              size="400"
++              radii="300"
++              variant="Secondary"
++              fill="Soft"
++              disabled={!canJoin}
++              onClick={() => callEngine.join(room.roomId).then(() => callEngine.toggleCamera(true))}
++              before={<Icon size="100" src={Icons.VideoCamera} filled />}
++            >
++              <Text size="B400">{t('videoCall')}</Text>
 +            </Button>
-+            {compact && (
-+              <Button
-+                size="400"
-+                radii="300"
-+                variant="Success"
-+                fill="Soft"
-+                disabled={!canJoin}
-+                onClick={() => callEngine.join(room.roomId).then(() => callEngine.toggleCamera(true))}
-+                before={<Icon size="100" src={Icons.VideoCamera} filled />}
-+              >
-+                <Text size="B400">{t('videoCall')}</Text>
-+              </Button>
-+            )}
-+          </Box>
++          )}
 +        </Box>
 +      )}
 +      {here && !call.perms.can_speak && (
-+        <Text size="T200" align="Center" style={{ color: RED, paddingBottom: config.space.S200 }}>
-+          {t('serverMute')}
++        <Text size="T200" align="Center" style={{ paddingBottom: config.space.S200, opacity: 0.8 }}>
++          {t('serverMutedNotice')}
 +        </Text>
 +      )}
-+    </Box>
++    </div>
 +  );
 +}
+diff --git a/src/app/features/raye-voice/Friends.css.ts b/src/app/features/raye-voice/Friends.css.ts
+new file mode 100644
+index 0000000..de257c2
+--- /dev/null
++++ b/src/app/features/raye-voice/Friends.css.ts
+@@ -0,0 +1,68 @@
++import { style } from '@vanilla-extract/css';
++import { color, config, toRem } from 'folds';
++import { raye } from '../../../colors.css';
++
++export const FriendsHeader = style({
++  height: toRem(48),
++  padding: `0 ${config.space.S300} 0 ${config.space.S400}`,
++  boxShadow: `0 1px 0 ${raye.divider}`,
++});
++
++export const HeaderDivider = style({
++  width: 1,
++  height: toRem(24),
++  flexShrink: 0,
++  backgroundColor: color.Surface.ContainerLine,
++});
++
++export const FriendTab = style({
++  flexShrink: 0,
++  height: toRem(26),
++  padding: `0 ${config.space.S200}`,
++  border: 'none',
++  borderRadius: config.radii.R300,
++  background: 'transparent',
++  color: raye.textMuted,
++  cursor: 'pointer',
++  selectors: {
++    '&:hover': { background: raye.hover, color: color.Surface.OnContainer },
++    '&[aria-pressed=true]': { background: raye.selected, color: color.Surface.OnContainer },
++  },
++});
++
++export const CountBadge = style({
++  minWidth: toRem(16),
++  height: toRem(16),
++  padding: `0 ${toRem(4)}`,
++  borderRadius: toRem(8),
++  background: raye.dnd,
++  color: '#fff',
++  fontSize: toRem(11),
++  fontWeight: 700,
++  lineHeight: toRem(16),
++  textAlign: 'center',
++});
++
++export const SectionLabel = style({
++  color: raye.textMuted,
++  textTransform: 'uppercase',
++  letterSpacing: '0.02em',
++  fontWeight: 600,
++  padding: `${config.space.S200} 0`,
++});
++
++export const FriendAction = style({
++  backgroundColor: raye.rail,
++});
++
++export const FriendRow = style({
++  minHeight: toRem(60),
++  padding: `0 ${config.space.S200}`,
++  marginInline: `calc(-1 * ${config.space.S200})`,
++  borderTop: `1px solid ${raye.divider}`,
++  borderRadius: config.radii.R300,
++  selectors: {
++    '&:hover': { backgroundColor: raye.hover, borderTopColor: 'transparent' },
++    [`&:hover + &`]: { borderTopColor: 'transparent' },
++  },
++});
 diff --git a/src/app/features/raye-voice/Friends.tsx b/src/app/features/raye-voice/Friends.tsx
 new file mode 100644
-index 0000000..796a3b7
+index 0000000..7c27a7d
 --- /dev/null
 +++ b/src/app/features/raye-voice/Friends.tsx
-@@ -0,0 +1,329 @@
+@@ -0,0 +1,691 @@
 +import React, { useCallback, useEffect, useMemo, useState } from 'react';
-+import { Box, Button, Icon, IconButton, Icons, Line, Text, Tooltip, TooltipProvider, color, config, toRem } from 'folds';
++import {
++  Box,
++  Button,
++  Icon,
++  IconButton,
++  IconSrc,
++  Icons,
++  Input,
++  Text,
++  Tooltip,
++  TooltipProvider,
++  color,
++  config,
++  toRem,
++} from 'folds';
 +import { useAtomValue } from 'jotai';
 +import { useNavigate, useSearchParams } from 'react-router-dom';
 +import { MatrixClient, Room } from 'matrix-js-sdk';
@@ -1232,9 +2064,23 @@ index 0000000..796a3b7
 +import { feedAtom, feedEvents, ringRoom } from './feed';
 +import { MxAvatar, RayeModal, inputStyle } from './components';
 +import { t } from './i18n';
++import { StatusDot } from './StatusMenu';
++import { Presence } from '../../hooks/useUserPresence';
++import { raye } from '../../../colors.css';
++import * as css from './Friends.css';
 +
++type MissedCall = {
++  id: string;
++  seen: boolean;
++  created_at: string;
++  caller: { id: string; name: string };
++};
 +type Person = { account_id: string; name: string; mxid: string };
-+type Friends = { friends: { id: string; name: string; online: boolean }[]; incoming: { id: string; name: string }[]; outgoing: { id: string; name: string }[] };
++type Friends = {
++  friends: { id: string; name: string; online: boolean }[];
++  incoming: { id: string; name: string }[];
++  outgoing: { id: string; name: string }[];
++};
 +
 +async function joinAsDirect(mx: MatrixClient, roomId: string, other?: string): Promise<void> {
 +  if (mx.getRoom(roomId)?.getMyMembership() !== 'join') await mx.joinRoom(roomId);
@@ -1258,45 +2104,84 @@ index 0000000..796a3b7
 +function usePeople(): Person[] {
 +  const [people, setPeople] = useState<Person[]>([]);
 +  useEffect(() => {
-+    api<{ members: Person[] }>('GET', '/api/dm/members').then((r) => setPeople(r.members)).catch(() => undefined);
++    api<{ members: Person[] }>('GET', '/api/dm/members')
++      .then((r) => setPeople(r.members))
++      .catch(() => undefined);
 +  }, []);
 +  return people;
 +}
 +
-+function PersonRow({ p, online, children }: { p: { name: string; mxid?: string }; online?: boolean; children?: React.ReactNode }) {
++function PersonRow({
++  p,
++  status,
++  online,
++  children,
++}: {
++  p: { name: string; mxid?: string };
++  status?: string;
++  online?: boolean;
++  children?: React.ReactNode;
++}) {
 +  return (
-+    <Box alignItems="Center" gap="300" style={{ padding: `${config.space.S200} ${config.space.S300}`, borderRadius: config.radii.R400 }} data-testid="friend-row">
-+      <Box style={{ position: 'relative' }}>
++    <Box alignItems="Center" gap="300" className={css.FriendRow} data-testid="friend-row">
++      <Box shrink="No" style={{ position: 'relative' }}>
 +        <MxAvatar mxid={p.mxid || p.name} name={p.name} size="300" />
 +        {online !== undefined && (
-+          <span
-+            aria-label={online ? t('online') : ''}
-+            style={{ position: 'absolute', right: -2, bottom: -2, width: toRem(11), height: toRem(11), borderRadius: '50%', border: `2px solid ${color.Background.Container}`, background: online ? '#23a55a' : '#80848e' }}
++          <StatusDot
++            presence={online ? Presence.Online : Presence.Offline}
++            ring={raye.chat}
++            size={8}
 +          />
 +        )}
 +      </Box>
 +      <Box grow="Yes" direction="Column" style={{ minWidth: 0 }}>
-+        <Text size="T300" truncate>
++        <Text size="T300" truncate style={{ fontWeight: 600 }}>
 +          {p.name}
 +        </Text>
-+        {online !== undefined && (
-+          <Text size="T200" priority="300">
-+            {online ? t('online') : 'Offline'}
++        {status && (
++          <Text size="T200" truncate style={{ color: raye.textMuted }}>
++            {status}
 +          </Text>
 +        )}
 +      </Box>
-+      <Box gap="100" shrink="No">
++      <Box gap="200" shrink="No">
 +        {children}
 +      </Box>
 +    </Box>
 +  );
 +}
 +
-+function Act({ label, icon, onClick, variant = 'SurfaceVariant' }: { label: string; icon: any; onClick: () => void; variant?: 'SurfaceVariant' | 'Success' | 'Critical' }) {
++function Act({
++  label,
++  icon,
++  onClick,
++  tone,
++}: {
++  label: string;
++  icon: IconSrc;
++  onClick: () => void;
++  tone?: 'Success' | 'Critical';
++}) {
 +  return (
-+    <TooltipProvider position="Top" tooltip={<Tooltip><Text size="T200">{label}</Text></Tooltip>}>
++    <TooltipProvider
++      position="Top"
++      tooltip={
++        <Tooltip>
++          <Text size="T200">{label}</Text>
++        </Tooltip>
++      }
++    >
 +      {(ref) => (
-+        <IconButton ref={ref} size="300" radii="Pill" variant={variant} fill="Soft" onClick={onClick} aria-label={label}>
++        <IconButton
++          ref={ref}
++          size="400"
++          radii="Pill"
++          variant={tone ?? 'Background'}
++          fill={tone ? 'Soft' : 'None'}
++          onClick={onClick}
++          aria-label={label}
++          className={tone ? undefined : css.FriendAction}
++        >
 +          <Icon size="100" src={icon} />
 +        </IconButton>
 +      )}
@@ -1304,19 +2189,51 @@ index 0000000..796a3b7
 +  );
 +}
 +
-+export function PeoplePicker({ people, selected, onChange, exclude = [] }: { people: Person[]; selected: string[]; onChange: (ids: string[]) => void; exclude?: string[] }) {
++export function PeoplePicker({
++  people,
++  selected,
++  onChange,
++  exclude = [],
++}: {
++  people: Person[];
++  selected: string[];
++  onChange: (ids: string[]) => void;
++  exclude?: string[];
++}) {
 +  const [q, setQ] = useState('');
-+  const list = people.filter((p) => !exclude.includes(p.account_id) && p.name.toLowerCase().includes(q.toLowerCase())).slice(0, 60);
++  const list = people
++    .filter(
++      (p) => !exclude.includes(p.account_id) && p.name.toLowerCase().includes(q.toLowerCase())
++    )
++    .slice(0, 60);
 +  return (
 +    <Box direction="Column" gap="200">
-+      <input style={inputStyle} placeholder={t('searchMembers')} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t('searchMembers')} />
++      <input
++        style={inputStyle}
++        placeholder={t('searchMembers')}
++        value={q}
++        onChange={(e) => setQ(e.target.value)}
++        aria-label={t('searchMembers')}
++      />
 +      <Box direction="Column" style={{ maxHeight: toRem(280), overflowY: 'auto' }}>
 +        {list.map((p) => (
-+          <Box as="label" key={p.account_id} alignItems="Center" gap="200" style={{ padding: config.space.S100, cursor: 'pointer' }}>
++          <Box
++            as="label"
++            key={p.account_id}
++            alignItems="Center"
++            gap="200"
++            style={{ padding: config.space.S100, cursor: 'pointer' }}
++          >
 +            <input
 +              type="checkbox"
 +              checked={selected.includes(p.account_id)}
-+              onChange={(e) => onChange(e.target.checked ? [...selected, p.account_id] : selected.filter((x) => x !== p.account_id))}
++              onChange={(e) =>
++                onChange(
++                  e.target.checked
++                    ? [...selected, p.account_id]
++                    : selected.filter((x) => x !== p.account_id)
++                )
++              }
 +            />
 +            <MxAvatar mxid={p.mxid} name={p.name} />
 +            <Text size="T300" truncate>
@@ -1340,7 +2257,10 @@ index 0000000..796a3b7
 +  const create = async () => {
 +    setBusy(true);
 +    try {
-+      const r = await api<{ room_id: string }>('POST', '/api/dm/group', { member_ids: sel, name: name || undefined });
++      const r = await api<{ room_id: string }>('POST', '/api/dm/group', {
++        member_ids: sel,
++        name: name || undefined,
++      });
 +      const first = people.find((p) => p.account_id === sel[0]);
 +      await joinAsDirect(mx, r.room_id, first?.mxid);
 +      navigate(getDirectRoomPath(r.room_id));
@@ -1353,13 +2273,24 @@ index 0000000..796a3b7
 +  };
 +  return (
 +    <RayeModal title={t('newGroup')} onClose={onClose}>
-+      <input style={inputStyle} placeholder={t('name')} value={name} onChange={(e) => setName(e.target.value)} maxLength={80} />
++      <input
++        style={inputStyle}
++        placeholder={t('name')}
++        value={name}
++        onChange={(e) => setName(e.target.value)}
++        maxLength={80}
++      />
 +      <Text size="T200" priority="300">
 +        {t('selectPeople')} ({sel.length})
 +      </Text>
 +      <PeoplePicker people={people} selected={sel} onChange={setSel} />
 +      {err && <Text style={{ color: color.Critical.Main }}>{err}</Text>}
-+      <Button variant="Primary" radii="300" disabled={busy || sel.length < 2 || sel.length > 9} onClick={create}>
++      <Button
++        variant="Primary"
++        radii="300"
++        disabled={busy || sel.length < 2 || sel.length > 9}
++        onClick={create}
++      >
 +        <Text size="B400">{t('createGroup')}</Text>
 +      </Button>
 +    </RayeModal>
@@ -1374,7 +2305,11 @@ index 0000000..796a3b7
 +  const members = room.getJoinedMembers().map((m) => m.userId);
 +  const exclude = people.filter((p) => members.includes(p.mxid)).map((p) => p.account_id);
 +  const add = async () => {
-+    const r = await api<{ room_id: string; created: boolean }>('POST', `/api/dm/${encodeURIComponent(room.roomId)}/participants`, { member_ids: sel }).catch(() => undefined);
++    const r = await api<{ room_id: string; created: boolean }>(
++      'POST',
++      `/api/dm/${encodeURIComponent(room.roomId)}/participants`,
++      { member_ids: sel }
++    ).catch(() => undefined);
 +    if (r?.created) {
 +      await joinAsDirect(mx, r.room_id, people.find((p) => p.account_id === sel[0])?.mxid);
 +      navigate(getDirectRoomPath(r.room_id));
@@ -1404,16 +2339,32 @@ index 0000000..796a3b7
 +  return (
 +    <>
 +      {!inThis && <Act label={t('voiceCall')} icon={Icons.Phone} onClick={() => start(false)} />}
-+      {!inThis && <Act label={t('videoCall')} icon={Icons.VideoCamera} onClick={() => start(true)} />}
++      {!inThis && (
++        <Act label={t('videoCall')} icon={Icons.VideoCamera} onClick={() => start(true)} />
++      )}
 +      <Act label={t('addParticipant')} icon={Icons.UserPlus} onClick={() => setAdd(true)} />
 +      {add && <AddPeopleModal room={room} onClose={() => setAdd(false)} />}
 +    </>
 +  );
 +}
 +
-+type Tab = 'online' | 'all' | 'pending' | 'add';
++type Tab = 'online' | 'all' | 'pending' | 'blocked' | 'add';
++
++function useBlocked(): [string[], (list: string[]) => void] {
++  const mx = useMatrixClient();
++  const [list, setList] = useState<string[]>(() => mx.getIgnoredUsers());
++  return [
++    list,
++    (next) => {
++      mx.setIgnoredUsers(next)
++        .then(() => setList(next))
++        .catch(() => undefined);
++    },
++  ];
++}
 +
 +export function FriendsView() {
++  const mx = useMatrixClient();
 +  const [params] = useSearchParams();
 +  const [tab, setTab] = useState<Tab>((params.get('tab') as Tab) || 'online');
 +  useEffect(() => {
@@ -1421,16 +2372,21 @@ index 0000000..796a3b7
 +    if (wanted) setTab(wanted);
 +  }, [params]);
 +  const [friends, setFriends] = useState<Friends>({ friends: [], incoming: [], outgoing: [] });
-+  const [history, setHistory] = useState<{ missed: any[] }>({ missed: [] });
++  const [history, setHistory] = useState<{ missed: MissedCall[] }>({ missed: [] });
 +  const [group, setGroup] = useState(false);
 +  const [q, setQ] = useState('');
++  const [blocked, setBlocked] = useBlocked();
 +  const people = usePeople();
 +  const openDm = useOpenDm();
 +  const feed = useAtomValue(feedAtom);
 +  const mxidOf = useMemo(() => new Map(people.map((p) => [p.account_id, p.mxid])), [people]);
 +  const load = useCallback(() => {
-+    api<Friends>('GET', '/api/friends').then(setFriends).catch(() => undefined);
-+    api<{ missed: any[] }>('GET', '/api/call/history').then(setHistory).catch(() => undefined);
++    api<Friends>('GET', '/api/friends')
++      .then(setFriends)
++      .catch(() => undefined);
++    api<{ missed: MissedCall[] }>('GET', '/api/call/history')
++      .then(setHistory)
++      .catch(() => undefined);
 +  }, []);
 +  useEffect(() => {
 +    load();
@@ -1441,106 +2397,330 @@ index 0000000..796a3b7
 +  useEffect(() => {
 +    if (feed.unseenMissed > 0) api('POST', '/api/call/history/ack', {}).catch(() => undefined);
 +  }, [feed.unseenMissed]);
++  useEffect(() => setQ(''), [tab]);
 +  const callFriend = async (mxid: string) => {
 +    const roomId = await openDm(mxid);
 +    await callEngine.join(roomId);
 +    ringRoom(roomId, false).catch(() => undefined);
 +  };
++  const match = (name: string) => !q || name.toLowerCase().includes(q.toLowerCase());
 +  const tabBtn = (id: Tab, label: string, count?: number) => (
-+    <Button size="300" radii="300" variant="Secondary" fill={tab === id ? 'Soft' : 'None'} onClick={() => setTab(id)} aria-pressed={tab === id}>
-+      <Text size="B300">
++    <Box
++      as="button"
++      type="button"
++      alignItems="Center"
++      gap="100"
++      onClick={() => setTab(id)}
++      aria-pressed={tab === id}
++      className={css.FriendTab}
++      data-testid={`friends-tab-${id}`}
++    >
++      <Text size="T300" style={{ fontWeight: 500 }}>
 +        {label}
-+        {count ? ` (${count})` : ''}
 +      </Text>
-+    </Button>
++      {!!count && <span className={css.CountBadge}>{count}</span>}
++    </Box>
 +  );
-+  const shown = friends.friends.filter((f) => (tab === 'online' ? f.online : true));
++  const shown = friends.friends.filter(
++    (f) => (tab === 'online' ? f.online : true) && match(f.name)
++  );
++  const unseen = history.missed.filter((m) => !m.seen);
++  let sectionLabel = '';
++  if (tab === 'online') sectionLabel = `${t('online')} — ${shown.length}`;
++  else if (tab === 'all') sectionLabel = `${t('allFriends')} — ${shown.length}`;
++  else if (tab === 'pending')
++    sectionLabel = `${t('pending')} — ${friends.incoming.length + friends.outgoing.length}`;
++  else if (tab === 'blocked') sectionLabel = `${t('blocked')} — ${blocked.length}`;
++
 +  return (
-+    <Box grow="Yes" direction="Column" style={{ minWidth: 0, minHeight: 0 }} data-testid="friends-view">
-+      <Box alignItems="Center" gap="200" wrap="Wrap" style={{ padding: `${config.space.S300} ${config.space.S400}`, borderBottom: `1px solid ${color.Background.ContainerLine}` }}>
-+        <Icon src={Icons.User} />
-+        <Text size="H5">{t('friends')}</Text>
-+        <Box gap="100" wrap="Wrap">
++    <Box
++      grow="Yes"
++      direction="Column"
++      style={{ minWidth: 0, minHeight: 0, background: raye.chat }}
++      data-testid="friends-view"
++    >
++      <Box alignItems="Center" gap="300" shrink="No" className={css.FriendsHeader}>
++        <Box alignItems="Center" gap="200" shrink="No">
++          <Icon src={Icons.User} size="200" style={{ color: raye.textMuted }} />
++          <Text as="h1" size="H5">
++            {t('friends')}
++          </Text>
++        </Box>
++        <span aria-hidden className={css.HeaderDivider} />
++        <Box gap="100" alignItems="Center" style={{ minWidth: 0, overflowX: 'auto' }}>
 +          {tabBtn('online', t('online'))}
 +          {tabBtn('all', t('all'))}
 +          {tabBtn('pending', t('pending'), friends.incoming.length)}
-+          <Button size="300" radii="300" variant="Success" fill={tab === 'add' ? 'Soft' : 'Solid'} onClick={() => setTab('add')} aria-pressed={tab === 'add'}>
++          {tabBtn('blocked', t('blocked'))}
++          <Button
++            size="300"
++            radii="300"
++            variant="Success"
++            fill={tab === 'add' ? 'Soft' : 'Solid'}
++            onClick={() => setTab('add')}
++            aria-pressed={tab === 'add'}
++            data-testid="friends-tab-add"
++            style={{ flexShrink: 0 }}
++          >
 +            <Text size="B300">{t('addFriend')}</Text>
 +          </Button>
 +        </Box>
 +        <Box grow="Yes" />
-+        <Button size="300" radii="300" variant="Primary" fill="Soft" onClick={() => setGroup(true)} before={<Icon size="100" src={Icons.UserPlus} />}>
-+          <Text size="B300">{t('newGroup')}</Text>
-+        </Button>
++        <TooltipProvider
++          position="Bottom"
++          align="End"
++          tooltip={
++            <Tooltip>
++              <Text size="T200">{t('newGroup')}</Text>
++            </Tooltip>
++          }
++        >
++          {(ref) => (
++            <IconButton
++              ref={ref}
++              variant="Background"
++              fill="None"
++              radii="300"
++              onClick={() => setGroup(true)}
++              aria-label={t('newGroup')}
++            >
++              <Icon size="200" src={Icons.MessageUnread} />
++            </IconButton>
++          )}
++        </TooltipProvider>
 +      </Box>
-+      <Box direction="Column" grow="Yes" gap="100" style={{ padding: config.space.S400, overflowY: 'auto', minHeight: 0 }}>
-+        {history.missed.filter((m) => !m.seen).length > 0 && (
-+          <Box direction="Column" gap="100" data-testid="missed-calls">
-+            <Text size="L400">{t('missedCalls')}</Text>
-+            {history.missed
-+              .filter((m) => !m.seen)
-+              .slice(0, 5)
-+              .map((m) => (
-+                <PersonRow key={m.id} p={{ name: m.caller.name, mxid: mxidOf.get(m.caller.id) }}>
-+                  <Text size="T200" priority="300">
-+                    {new Date(m.created_at).toLocaleString()}
-+                  </Text>
-+                  {mxidOf.get(m.caller.id) && <Act label={t('call')} icon={Icons.Phone} variant="Success" onClick={() => callFriend(mxidOf.get(m.caller.id)!)} />}
-+                </PersonRow>
-+              ))}
-+            <Line size="300" />
++      <Box
++        direction="Column"
++        grow="Yes"
++        style={{
++          padding: `${config.space.S400} ${config.space.S500}`,
++          overflowY: 'auto',
++          minHeight: 0,
++        }}
++      >
++        {tab === 'add' ? (
++          <Box direction="Column" gap="300">
++            <Box direction="Column" gap="100">
++              <Text size="H5">{t('addFriend')}</Text>
++              <Text size="T300" style={{ color: raye.textMuted }}>
++                {t('addFriendHint')}
++              </Text>
++            </Box>
++            <Input
++              variant="Background"
++              size="500"
++              radii="300"
++              autoFocus
++              placeholder={t('searchMembers')}
++              value={q}
++              onChange={(e: React.ChangeEvent<HTMLInputElement>) => setQ(e.target.value)}
++              aria-label={t('searchMembers')}
++              data-testid="add-friend-search"
++              style={{ backgroundColor: raye.rail }}
++            />
++            <Box direction="Column">
++              {people
++                .filter((p) => q && match(p.name) && p.mxid !== mx.getUserId())
++                .slice(0, 40)
++                .map((p) => {
++                  const isFriend = friends.friends.some((f) => f.id === p.account_id);
++                  const asked = friends.outgoing.some((f) => f.id === p.account_id);
++                  let status: string | undefined;
++                  if (isFriend) status = t('alreadyFriends');
++                  else if (asked) status = t('requestSent');
++                  return (
++                    <PersonRow key={p.account_id} p={p} status={status}>
++                      <Act
++                        label={t('message')}
++                        icon={Icons.Message}
++                        onClick={() => openDm(p.mxid)}
++                      />
++                      {!isFriend && !asked && (
++                        <Act
++                          label={t('sendRequest')}
++                          icon={Icons.UserPlus}
++                          onClick={() =>
++                            api('POST', '/api/friends/requests', { to: p.account_id })
++                              .then(load)
++                              .catch(() => undefined)
++                          }
++                        />
++                      )}
++                    </PersonRow>
++                  );
++                })}
++            </Box>
 +          </Box>
-+        )}
-+        {(tab === 'online' || tab === 'all') &&
-+          (shown.length === 0 ? (
-+            <Text size="T300" priority="300" align="Center" style={{ padding: config.space.S700 }}>
-+              {t('nobodyOnline')}
++        ) : (
++          <>
++            <Input
++              variant="Background"
++              size="400"
++              radii="300"
++              placeholder={t('search')}
++              value={q}
++              onChange={(e: React.ChangeEvent<HTMLInputElement>) => setQ(e.target.value)}
++              after={<Icon size="100" src={Icons.Search} />}
++              aria-label={t('search')}
++              style={{ backgroundColor: raye.rail }}
++            />
++            {unseen.length > 0 && tab !== 'blocked' && (
++              <Box
++                direction="Column"
++                data-testid="missed-calls"
++                style={{ marginTop: config.space.S400 }}
++              >
++                <Text size="L400" className={css.SectionLabel}>
++                  {`${t('missedCalls')} — ${unseen.length}`}
++                </Text>
++                {unseen.slice(0, 5).map((m) => {
++                  const mxid = mxidOf.get(m.caller.id);
++                  return (
++                    <PersonRow
++                      key={m.id}
++                      p={{ name: m.caller.name, mxid }}
++                      status={new Date(m.created_at).toLocaleString()}
++                    >
++                      {mxid && (
++                        <Act
++                          label={t('callBack')}
++                          icon={Icons.Phone}
++                          tone="Success"
++                          onClick={() => callFriend(mxid)}
++                        />
++                      )}
++                    </PersonRow>
++                  );
++                })}
++              </Box>
++            )}
++            <Text size="L400" className={css.SectionLabel} style={{ marginTop: config.space.S400 }}>
++              {sectionLabel}
 +            </Text>
-+          ) : (
-+            shown.map((f) => (
-+              <PersonRow key={f.id} p={{ name: f.name, mxid: mxidOf.get(f.id) }} online={f.online}>
-+                {mxidOf.get(f.id) && <Act label={t('message')} icon={Icons.Message} onClick={() => openDm(mxidOf.get(f.id)!)} />}
-+                {mxidOf.get(f.id) && <Act label={t('call')} icon={Icons.Phone} onClick={() => callFriend(mxidOf.get(f.id)!)} />}
-+              </PersonRow>
-+            ))
-+          ))}
-+        {tab === 'pending' && (
-+          <>
-+            {friends.incoming.map((f) => (
-+              <PersonRow key={f.id} p={{ name: f.name, mxid: mxidOf.get(f.id) }}>
-+                <Text size="T200" priority="300">
-+                  {t('incoming')}
++            {(tab === 'online' || tab === 'all') &&
++              (shown.length === 0 ? (
++                <Text
++                  size="T300"
++                  align="Center"
++                  style={{ padding: config.space.S700, color: raye.textMuted }}
++                >
++                  {tab === 'online' ? t('nobodyOnline') : t('noFriendsYet')}
 +                </Text>
-+                <Act label={t('acceptRequest')} icon={Icons.Check} variant="Success" onClick={() => api('POST', `/api/friends/requests/${f.id}/accept`).then(load)} />
-+                <Act label={t('ignore')} icon={Icons.Cross} variant="Critical" onClick={() => api('DELETE', `/api/friends/requests/${f.id}`).then(load)} />
-+              </PersonRow>
-+            ))}
-+            {friends.outgoing.map((f) => (
-+              <PersonRow key={f.id} p={{ name: f.name, mxid: mxidOf.get(f.id) }}>
-+                <Text size="T200" priority="300">
-+                  {t('outgoing')}
++              ) : (
++                shown.map((f) => {
++                  const mxid = mxidOf.get(f.id);
++                  return (
++                    <PersonRow
++                      key={f.id}
++                      p={{ name: f.name, mxid }}
++                      online={f.online}
++                      status={f.online ? t('online') : t('offline')}
++                    >
++                      {mxid && (
++                        <Act
++                          label={t('message')}
++                          icon={Icons.Message}
++                          onClick={() => openDm(mxid)}
++                        />
++                      )}
++                      {mxid && (
++                        <Act
++                          label={t('voiceCall')}
++                          icon={Icons.Phone}
++                          onClick={() => callFriend(mxid)}
++                        />
++                      )}
++                      <Act
++                        label={t('removeFriend')}
++                        icon={Icons.Cross}
++                        onClick={() =>
++                          api('DELETE', `/api/friends/${f.id}`)
++                            .then(load)
++                            .catch(() => undefined)
++                        }
++                      />
++                    </PersonRow>
++                  );
++                })
++              ))}
++            {tab === 'pending' && (
++              <>
++                {friends.incoming
++                  .filter((f) => match(f.name))
++                  .map((f) => (
++                    <PersonRow
++                      key={f.id}
++                      p={{ name: f.name, mxid: mxidOf.get(f.id) }}
++                      status={t('incoming')}
++                    >
++                      <Act
++                        label={t('acceptRequest')}
++                        icon={Icons.Check}
++                        tone="Success"
++                        onClick={() =>
++                          api('POST', `/api/friends/requests/${f.id}/accept`).then(load)
++                        }
++                      />
++                      <Act
++                        label={t('ignore')}
++                        icon={Icons.Cross}
++                        tone="Critical"
++                        onClick={() => api('DELETE', `/api/friends/requests/${f.id}`).then(load)}
++                      />
++                    </PersonRow>
++                  ))}
++                {friends.outgoing
++                  .filter((f) => match(f.name))
++                  .map((f) => (
++                    <PersonRow
++                      key={f.id}
++                      p={{ name: f.name, mxid: mxidOf.get(f.id) }}
++                      status={t('outgoing')}
++                    >
++                      <Act
++                        label={t('cancel')}
++                        icon={Icons.Cross}
++                        onClick={() => api('DELETE', `/api/friends/requests/${f.id}`).then(load)}
++                      />
++                    </PersonRow>
++                  ))}
++                {friends.incoming.length + friends.outgoing.length === 0 && (
++                  <Text
++                    size="T300"
++                    align="Center"
++                    style={{ padding: config.space.S700, color: raye.textMuted }}
++                  >
++                    {t('noPending')}
++                  </Text>
++                )}
++              </>
++            )}
++            {tab === 'blocked' &&
++              (blocked.length === 0 ? (
++                <Text
++                  size="T300"
++                  align="Center"
++                  style={{ padding: config.space.S700, color: raye.textMuted }}
++                >
++                  {t('noBlocked')}
 +                </Text>
-+                <Act label={t('cancel')} icon={Icons.Cross} onClick={() => api('DELETE', `/api/friends/requests/${f.id}`).then(load)} />
-+              </PersonRow>
-+            ))}
-+          </>
-+        )}
-+        {tab === 'add' && (
-+          <>
-+            <input style={inputStyle} placeholder={t('searchMembers')} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t('searchMembers')} />
-+            {people
-+              .filter((p) => q && p.name.toLowerCase().includes(q.toLowerCase()))
-+              .slice(0, 40)
-+              .map((p) => {
-+                const isFriend = friends.friends.some((f) => f.id === p.account_id);
-+                const asked = friends.outgoing.some((f) => f.id === p.account_id);
-+                return (
-+                  <PersonRow key={p.account_id} p={p}>
-+                    <Act label={t('message')} icon={Icons.Message} onClick={() => openDm(p.mxid)} />
-+                    {!isFriend && !asked && <Act label={t('addFriend')} icon={Icons.UserPlus} onClick={() => api('POST', '/api/friends/requests', { to: p.account_id }).then(load).catch(() => undefined)} />}
-+                  </PersonRow>
-+                );
-+              })}
++              ) : (
++                blocked
++                  .filter((id) => match(mx.getUser(id)?.displayName ?? id))
++                  .map((id) => (
++                    <PersonRow
++                      key={id}
++                      p={{ name: mx.getUser(id)?.displayName ?? id, mxid: id }}
++                      status={t('blocked')}
++                    >
++                      <Act
++                        label={t('unblock')}
++                        icon={Icons.Cross}
++                        onClick={() => setBlocked(blocked.filter((x) => x !== id))}
++                      />
++                    </PersonRow>
++                  ))
++              ))}
 +          </>
 +        )}
 +      </Box>
@@ -3395,15 +4575,29 @@ index 0000000..57f6670
 +}
 diff --git a/src/app/features/raye-voice/VoiceChannelItem.tsx b/src/app/features/raye-voice/VoiceChannelItem.tsx
 new file mode 100644
-index 0000000..6f70ed5
+index 0000000..10fcddf
 --- /dev/null
 +++ b/src/app/features/raye-voice/VoiceChannelItem.tsx
-@@ -0,0 +1,134 @@
+@@ -0,0 +1,256 @@
 +import React, { useState } from 'react';
 +import { Room } from 'matrix-js-sdk';
 +import { useNavigate } from 'react-router-dom';
-+import { Box, Icon, Icons, RectCords, Text, color, config, toRem } from 'folds';
++import FocusTrap from 'focus-trap-react';
++import {
++  Box,
++  Icon,
++  Icons,
++  Menu,
++  MenuItem,
++  PopOut,
++  RectCords,
++  Text,
++  color,
++  config,
++  toRem,
++} from 'folds';
 +import { useAtomValue } from 'jotai';
++import { escapeCloses } from '../../utils/keyboard';
 +import { NavItem, NavItemContent, NavButton } from '../../components/nav';
 +import { useRoomName } from '../../hooks/useRoomMeta';
 +import { useOpenUserRoomProfile } from '../../state/hooks/userRoomProfile';
@@ -3416,11 +4610,20 @@ index 0000000..6f70ed5
 +export function useVoiceParticipants(roomId: string): PeerInfo[] {
 +  const call = useAtomValue(callStateAtom);
 +  const feed = useAtomValue(feedAtom);
-+  if (call.roomId === roomId && call.status === 'connected') return call.participants.filter((p) => !p.stale);
++  if (call.roomId === roomId && call.status === 'connected')
++    return call.participants.filter((p) => !p.stale);
 +  return feed.voice[roomId] ?? [];
 +}
 +
-+export function VoiceParticipantRow({ p, roomId, spaceId }: { p: PeerInfo; roomId: string; spaceId?: string }) {
++export function VoiceParticipantRow({
++  p,
++  roomId,
++  spaceId,
++}: {
++  p: PeerInfo;
++  roomId: string;
++  spaceId?: string;
++}) {
 +  const [anchor, setAnchor] = useState<RectCords>();
 +  const openProfile = useOpenUserRoomProfile();
 +  return (
@@ -3432,7 +4635,9 @@ index 0000000..6f70ed5
 +        gap="200"
 +        data-testid="voice-participant"
 +        data-peer={p.peer_id}
-+        onClick={(e: React.MouseEvent<HTMLButtonElement>) => setAnchor(e.currentTarget.getBoundingClientRect())}
++        onClick={(e: React.MouseEvent<HTMLButtonElement>) =>
++          setAnchor(e.currentTarget.getBoundingClientRect())
++        }
 +        onContextMenu={(e: React.MouseEvent<HTMLButtonElement>) => {
 +          e.preventDefault();
 +          setAnchor({ x: e.clientX, y: e.clientY, width: 0, height: 0 });
@@ -3474,9 +4679,16 @@ index 0000000..6f70ed5
 +
 +const two = (n: number) => (n < 10 ? `0${n}` : String(n));
 +
-+type Props = { room: Room; selected: boolean; linkPath: string; spaceId?: string };
++type Props = {
++  room: Room;
++  selected: boolean;
++  linkPath: string;
++  spaceId?: string;
++  onEdit?: () => void;
++};
 +
-+export function VoiceChannelItem({ room, selected, linkPath, spaceId }: Props) {
++export function VoiceChannelItem({ room, selected, linkPath, spaceId, onEdit }: Props) {
++  const [menu, setMenu] = useState<RectCords>();
 +  const navigate = useNavigate();
 +  const name = useRoomName(room);
 +  const feed = useAtomValue(feedAtom);
@@ -3495,11 +4707,25 @@ index 0000000..6f70ed5
 +
 +  return (
 +    <Box direction="Column" data-testid="voice-channel" data-room={room.roomId}>
-+      <NavItem variant="Background" radii="400" aria-selected={selected}>
++      <NavItem
++        variant="Background"
++        radii="400"
++        aria-selected={selected}
++        data-hover={!!menu}
++        onContextMenu={(e: React.MouseEvent<HTMLDivElement>) => {
++          e.preventDefault();
++          setMenu({ x: e.clientX, y: e.clientY, width: 0, height: 0 });
++        }}
++      >
 +        <NavButton onClick={onClick} aria-label={`${t('joinVoice')}: ${name}`}>
 +          <NavItemContent>
 +            <Box as="span" grow="Yes" alignItems="Center" gap="200">
-+              <Icon size="100" src={meta?.is_private ? Icons.VolumeHighLock : Icons.VolumeHigh} filled={selected || here} style={{ opacity: here ? 1 : 0.7 }} />
++              <Icon
++                size="100"
++                src={meta?.is_private ? Icons.VolumeHighLock : Icons.VolumeHigh}
++                filled={selected || here}
++                style={{ opacity: here ? 1 : 0.7 }}
++              />
 +              <Box as="span" grow="Yes" style={{ minWidth: 0 }}>
 +                <Text as="span" size="Inherit" truncate priority={here ? '500' : '300'}>
 +                  {name}
@@ -3523,6 +4749,82 @@ index 0000000..6f70ed5
 +          </NavItemContent>
 +        </NavButton>
 +      </NavItem>
++      {menu && (
++        <PopOut
++          anchor={menu}
++          position="Bottom"
++          align="Start"
++          content={
++            <FocusTrap
++              focusTrapOptions={{
++                initialFocus: false,
++                returnFocusOnDeactivate: false,
++                onDeactivate: () => setMenu(undefined),
++                clickOutsideDeactivates: true,
++                escapeDeactivates: escapeCloses,
++              }}
++            >
++              <Menu
++                style={{ padding: config.space.S100, minWidth: toRem(200) }}
++                data-testid="voice-channel-menu"
++              >
++                {here ? (
++                  <MenuItem
++                    size="300"
++                    radii="300"
++                    variant="Critical"
++                    fill="None"
++                    onClick={() => {
++                      setMenu(undefined);
++                      callEngine.leave();
++                    }}
++                    after={<Icon size="100" src={Icons.PhoneDown} />}
++                  >
++                    <Text size="T300">{t('disconnect')}</Text>
++                  </MenuItem>
++                ) : (
++                  <MenuItem
++                    size="300"
++                    radii="300"
++                    disabled={!canConnect || full}
++                    onClick={() => {
++                      setMenu(undefined);
++                      onClick();
++                    }}
++                    after={<Icon size="100" src={Icons.Phone} />}
++                  >
++                    <Text size="T300">{t('joinVoice')}</Text>
++                  </MenuItem>
++                )}
++                <MenuItem
++                  size="300"
++                  radii="300"
++                  onClick={() => {
++                    setMenu(undefined);
++                    navigate(linkPath);
++                  }}
++                  after={<Icon size="100" src={Icons.Message} />}
++                >
++                  <Text size="T300">{t('openChat')}</Text>
++                </MenuItem>
++                {onEdit && (
++                  <MenuItem
++                    size="300"
++                    radii="300"
++                    onClick={() => {
++                      setMenu(undefined);
++                      onEdit();
++                    }}
++                    after={<Icon size="100" src={Icons.Pencil} />}
++                  >
++                    <Text size="T300">{t('editChannel')}</Text>
++                  </MenuItem>
++                )}
++              </Menu>
++            </FocusTrap>
++          }
++        />
++      )}
 +      {people.length > 0 && (
 +        <Box direction="Column" gap="100" style={{ paddingBottom: config.space.S100 }}>
 +          {people.map((p) => (
@@ -3535,10 +4837,10 @@ index 0000000..6f70ed5
 +}
 diff --git a/src/app/features/raye-voice/VoiceFooter.tsx b/src/app/features/raye-voice/VoiceFooter.tsx
 new file mode 100644
-index 0000000..8de1161
+index 0000000..df67f2c
 --- /dev/null
 +++ b/src/app/features/raye-voice/VoiceFooter.tsx
-@@ -0,0 +1,208 @@
+@@ -0,0 +1,218 @@
 +import React, { useEffect, useState } from 'react';
 +import { Box, Icon, IconButton, Icons, RectCords, Text, Tooltip, TooltipProvider, color, config, toRem } from 'folds';
 +import { useAtomValue } from 'jotai';
@@ -3574,8 +4876,18 @@ index 0000000..8de1161
 +  if (connected) label = t('voiceConnected');
 +  else if (call.status === 'reconnecting') label = t('reconnecting');
 +  const stateColor = connected ? qualityColor(call.stats.rttMs, call.stats.lossPct) : raye.idle;
-+  const parent = room && mx.getRooms().find((r) => r.isSpaceRoom() && r.currentState.getStateEvents('m.space.child', room.roomId));
-+  const where = parent ? `${room?.name} / ${parent.name}` : room?.name ?? call.roomId;
++  // Climb categories up to the community itself: "General / Raye Linux".
++  const spaces = mx.getRooms().filter((r) => r.isSpaceRoom());
++  let top: typeof room = null;
++  let cursor = call.roomId;
++  for (let i = 0; i < 4; i += 1) {
++    const childId = cursor;
++    const up = spaces.find((r) => r.currentState.getStateEvents('m.space.child', childId));
++    if (!up) break;
++    top = up;
++    cursor = up.roomId;
++  }
++  const where = top ? `${room?.name} / ${top.name}` : room?.name ?? call.roomId;
 +
 +  return (
 +    <Box
@@ -4023,10 +5335,10 @@ index 0000000..304e457
 +}
 diff --git a/src/app/features/raye-voice/callStore.ts b/src/app/features/raye-voice/callStore.ts
 new file mode 100644
-index 0000000..0c21260
+index 0000000..67a58c4
 --- /dev/null
 +++ b/src/app/features/raye-voice/callStore.ts
-@@ -0,0 +1,878 @@
+@@ -0,0 +1,884 @@
 +import { api } from './api';
 +import { PushToTalk, VoiceActivity } from './audioProcessor';
 +import { DevicePrefs, loadPrefs, openCamera, openMic, savePrefs, watchDevices } from './deviceManager';
@@ -4174,6 +5486,11 @@ index 0000000..0c21260
 +
 +  get state(): CallState {
 +    return this.store.get();
++  }
++
++  /** Read-only negotiation details per peer, for diagnostics. */
++  debugLinks(): unknown {
++    return Array.from(this.links.values()).map((l) => l.debug());
 +  }
 +
 +  private patch(p: Partial<CallState>): void {
@@ -4905,6 +6222,7 @@ index 0000000..0c21260
 +(window as any).rayeVoiceLeave = () => callEngine.leaveNow();
 +// Read-only snapshot for diagnostics and the E2E bench (no control surface).
 +(window as any).rayeVoiceState = () => callEngine.store.get();
++(window as any).rayeVoiceLinks = () => callEngine.debugLinks();
 diff --git a/src/app/features/raye-voice/channelOrder.ts b/src/app/features/raye-voice/channelOrder.ts
 new file mode 100644
 index 0000000..d54ef56
@@ -5919,10 +7237,10 @@ index 0000000..0f206f7
 +}
 diff --git a/src/app/features/raye-voice/i18n.ts b/src/app/features/raye-voice/i18n.ts
 new file mode 100644
-index 0000000..fd9e89f
+index 0000000..5c57b8f
 --- /dev/null
 +++ b/src/app/features/raye-voice/i18n.ts
-@@ -0,0 +1,269 @@
+@@ -0,0 +1,284 @@
 +// English and French strings for Raye voice, DMs and server settings.
 +const FR = typeof navigator !== 'undefined' && /^fr\b/i.test(navigator.language || '');
 +
@@ -6085,6 +7403,21 @@ index 0000000..fd9e89f
 +  search: ['Search', 'Rechercher'],
 +  status: ['Status', 'Statut'],
 +  settings: ['Settings', 'Paramètres'],
++  serverMutedNotice: ['A moderator muted you in this channel.', 'Un modérateur vous a coupé le micro dans ce salon.'],
++  noDirects: ['No conversations yet.', 'Aucune conversation pour le moment.'],
++  allFriends: ['All friends', 'Tous les amis'],
++  blocked: ['Blocked', 'Bloqués'],
++  unblock: ['Unblock', 'Débloquer'],
++  noBlocked: ['You have not blocked anyone.', 'Vous n’avez bloqué personne.'],
++  noPending: ['No pending friend requests.', 'Aucune demande en attente.'],
++  noFriendsYet: ['No friends yet. Add someone from the Add Friend tab.', 'Pas encore d’amis. Ajoutez quelqu’un depuis l’onglet Ajouter.'],
++  addFriendHint: ['Find people of this community by their name.', 'Trouvez les membres de la communauté par leur nom.'],
++  alreadyFriends: ['Already friends', 'Déjà amis'],
++  requestSent: ['Friend request sent', 'Demande envoyée'],
++  sendRequest: ['Send friend request', 'Envoyer une demande d’ami'],
++  removeFriend: ['Remove friend', 'Retirer l’ami'],
++  callBack: ['Call back', 'Rappeler'],
++  offline: ['Offline', 'Hors ligne'],
 +  textHint: ['Messages, images, files and links', 'Messages, images, fichiers et liens'],
 +  voiceHint: ['Talk with voice, video and screen sharing', 'Voix, vidéo et partage d’écran'],
 +  channelName: ['Channel name', 'Nom du salon'],
@@ -6211,10 +7544,10 @@ index 0000000..85a7b82
 +export { t as rayeT } from './i18n';
 diff --git a/src/app/features/raye-voice/peerManager.ts b/src/app/features/raye-voice/peerManager.ts
 new file mode 100644
-index 0000000..3c930f8
+index 0000000..f8e35da
 --- /dev/null
 +++ b/src/app/features/raye-voice/peerManager.ts
-@@ -0,0 +1,287 @@
+@@ -0,0 +1,341 @@
 +import { tuneOpus } from './audioProcessor';
 +import { SenderAdapter } from './qualityAdapter';
 +
@@ -6258,6 +7591,13 @@ index 0000000..3c930f8
 +
 +  private ignoreOffer = false;
 +
++  /** Polite side: no offer of ours until the impolite side's first one is in. */
++  private gotRemote = false;
++
++  private deferred = false;
++
++  private firstOfferTimer?: number;
++
 +  private slots = new Map<string, Slot>();
 +
 +  private remoteMap = new Map<string, SlotMeta>();
@@ -6295,18 +7635,25 @@ index 0000000..3c930f8
 +        this.hooks.onData(this, msg);
 +      }
 +    };
-+    this.pc.onnegotiationneeded = async () => {
-+      try {
-+        this.makingOffer = true;
-+        // Implicit description: atomic, never a stale offer after a glare.
-+        await this.pc.setLocalDescription();
-+        this.hooks.signal('offer', this.pc.localDescription);
-+      } catch {
-+        /* a later negotiation retries */
-+      } finally {
-+        this.makingOffer = false;
++    // Both sides add their tracks at once. If both offered, the polite side
++    // would roll back its first offer, and Chromium then drops the SCTP
++    // transport the pre-negotiated data channel waits on: the track map never
++    // arrives. So the polite side answers first and offers what it adds after.
++    this.pc.onnegotiationneeded = () => {
++      if (this.polite && !this.gotRemote) {
++        this.deferred = true;
++        return;
 +      }
++      this.offer();
 +    };
++    if (this.polite) {
++      // The impolite side may have nothing to offer (or not exist yet): go anyway.
++      this.firstOfferTimer = window.setTimeout(() => {
++        if (this.closed || this.gotRemote) return;
++        this.gotRemote = true;
++        if (this.deferred) this.offer();
++      }, 3000);
++    }
 +    this.pc.onicecandidate = ({ candidate }) => {
 +      if (candidate) this.hooks.signal('ice', candidate);
 +    };
@@ -6335,6 +7682,21 @@ index 0000000..3c930f8
 +    };
 +  }
 +
++  private async offer(): Promise<void> {
++    if (this.closed || this.makingOffer) return;
++    this.deferred = false;
++    try {
++      this.makingOffer = true;
++      // Implicit description: atomic, never a stale offer after a glare.
++      await this.pc.setLocalDescription();
++      this.hooks.signal('offer', this.pc.localDescription);
++    } catch {
++      /* a later negotiation retries */
++    } finally {
++      this.makingOffer = false;
++    }
++  }
++
 +  async handleSignal(type: string, data: any): Promise<void> {
 +    if (this.closed) return;
 +    try {
@@ -6348,6 +7710,11 @@ index 0000000..3c930f8
 +        if (type === 'offer') {
 +          await this.pc.setLocalDescription();
 +          this.hooks.signal('answer', this.pc.localDescription);
++        }
++        if (!this.gotRemote) {
++          this.gotRemote = true;
++          window.clearTimeout(this.firstOfferTimer);
++          if (this.deferred && this.pc.signalingState === 'stable') this.offer();
 +        }
 +      } else if (type === 'ice') {
 +        try {
@@ -6490,9 +7857,29 @@ index 0000000..3c930f8
 +    return this.stats;
 +  }
 +
++  debug(): unknown {
++    return {
++      peer: this.peerId.slice(0, 6),
++      polite: this.polite,
++      signaling: this.pc.signalingState,
++      connection: this.pc.connectionState,
++      dc: this.dc.readyState,
++      transceivers: this.pc.getTransceivers().map((tr) => ({
++        mid: tr.mid,
++        dir: tr.direction,
++        cur: tr.currentDirection,
++        send: tr.sender.track?.kind ?? null,
++      })),
++      slots: Array.from(this.slots.entries()).map(([k, v]) => [k.slice(0, 20), v.transceiver.mid, v.meta?.kind ?? null]),
++      remoteMap: Object.fromEntries(this.remoteMap),
++      received: Array.from(this.received.keys()),
++    };
++  }
++
 +  close(): void {
 +    this.closed = true;
 +    window.clearTimeout(this.restartTimer);
++    window.clearTimeout(this.firstOfferTimer);
 +    try {
 +      this.dc.close();
 +      this.pc.close();
@@ -6828,7 +8215,7 @@ index 0000000..c7d46b7
 +  return { audio: { type: 'mix', sources: audio }, videos };
 +}
 diff --git a/src/app/features/room-nav/RoomNavItem.tsx b/src/app/features/room-nav/RoomNavItem.tsx
-index 0834111..6e0f21a 100644
+index 0834111..29d5909 100644
 --- a/src/app/features/room-nav/RoomNavItem.tsx
 +++ b/src/app/features/room-nav/RoomNavItem.tsx
 @@ -1,4 +1,4 @@
@@ -6845,7 +8232,14 @@ index 0834111..6e0f21a 100644
  } from 'folds';
  import { useFocusWithin, useHover } from 'react-aria';
  import FocusTrap from 'focus-trap-react';
-@@ -66,9 +67,12 @@ type RoomNavItemMenuProps = {
+@@ -61,14 +62,19 @@ import { useAutoDiscoveryInfo } from '../../hooks/useAutoDiscoveryInfo';
+ import { livekitSupport } from '../../hooks/useLivekitSupport';
+ import { StateEvent } from '../../../types/matrix/room';
+ import { webRTCSupported } from '../../utils/rtc';
++import { Presence, useUserPresence } from '../../hooks/useUserPresence';
++import { PresenceDot } from '../room/MembersDrawer';
+ 
+ type RoomNavItemMenuProps = {
    room: Room;
    requestClose: () => void;
    notificationMode?: RoomNotificationMode;
@@ -6859,7 +8253,7 @@ index 0834111..6e0f21a 100644
      const mx = useMatrixClient();
      const [hideActivity] = useSetting(settingsAtom, 'hideActivity');
      const unread = useRoomUnread(room.roomId, roomToUnreadAtom);
-@@ -104,7 +108,7 @@ const RoomNavItemMenu = forwardRef<HTMLDivElement, RoomNavItemMenuProps>(
+@@ -104,7 +110,7 @@ const RoomNavItemMenu = forwardRef<HTMLDivElement, RoomNavItemMenuProps>(
      };
  
      return (
@@ -6868,7 +8262,7 @@ index 0834111..6e0f21a 100644
          {invitePrompt && room && (
            <InviteUserPrompt
              room={room}
-@@ -150,20 +154,22 @@ const RoomNavItemMenu = forwardRef<HTMLDivElement, RoomNavItemMenuProps>(
+@@ -150,20 +156,22 @@ const RoomNavItemMenu = forwardRef<HTMLDivElement, RoomNavItemMenuProps>(
          </Box>
          <Line variant="Surface" size="300" />
          <Box direction="Column" gap="100" style={{ padding: config.space.S100 }}>
@@ -6905,7 +8299,7 @@ index 0834111..6e0f21a 100644
            <MenuItem
              onClick={handleCopyLink}
              size="300"
-@@ -181,39 +187,49 @@ const RoomNavItemMenu = forwardRef<HTMLDivElement, RoomNavItemMenuProps>(
+@@ -181,39 +189,49 @@ const RoomNavItemMenu = forwardRef<HTMLDivElement, RoomNavItemMenuProps>(
              radii="300"
            >
              <Text style={{ flexGrow: 1 }} as="span" size="T300" truncate>
@@ -6985,7 +8379,7 @@ index 0834111..6e0f21a 100644
        </Menu>
      );
    }
-@@ -244,6 +260,10 @@ type RoomNavItemProps = {
+@@ -244,6 +262,10 @@ type RoomNavItemProps = {
    notificationMode?: RoomNotificationMode;
    showAvatar?: boolean;
    direct?: boolean;
@@ -6996,7 +8390,7 @@ index 0834111..6e0f21a 100644
  };
  export function RoomNavItem({
    room,
-@@ -252,6 +272,9 @@ export function RoomNavItem({
+@@ -252,6 +274,9 @@ export function RoomNavItem({
    direct,
    notificationMode,
    linkPath,
@@ -7006,17 +8400,97 @@ index 0834111..6e0f21a 100644
  }: RoomNavItemProps) {
    const mx = useMatrixClient();
    const useAuthentication = useMediaAuthentication();
-@@ -346,6 +369,9 @@ export function RoomNavItem({
-                   )}
-                 />
-               ) : (
-+                icon && <Icon src={icon} size="100" style={{ opacity: unread || selected ? 1 : 0.7 }} />
+@@ -265,6 +290,9 @@ export function RoomNavItem({
+   );
+ 
+   const roomName = useRoomName(room);
++  const dmOthers = direct ? room.getJoinedMembers().filter((m) => m.userId !== mx.getUserId()) : [];
++  const dmPeer = dmOthers.length === 1 ? dmOthers[0].userId : '';
++  const dmPresence = useUserPresence(dmPeer);
+ 
+   const handleContextMenu: MouseEventHandler<HTMLElement> = (evt) => {
+     evt.preventDefault();
+@@ -329,45 +357,58 @@ export function RoomNavItem({
+       <NavLink to={linkPath} onClick={room.isCallRoom() ? handleStartCall : undefined}>
+         <NavItemContent>
+           <Box as="span" grow="Yes" alignItems="Center" gap="200">
+-            <Avatar size="200" radii="400">
+-              {showAvatar ? (
+-                <RoomAvatar
+-                  roomId={room.roomId}
+-                  src={
+-                    direct
+-                      ? getDirectRoomAvatarUrl(mx, room, 96, useAuthentication)
+-                      : getRoomAvatarUrl(mx, room, 96, useAuthentication)
+-                  }
+-                  alt={roomName}
+-                  renderFallback={() => (
+-                    <Text as="span" size="H6">
+-                      {nameInitials(roomName)}
+-                    </Text>
+-                  )}
+-                />
+-              ) : (
+-                <RoomIcon
+-                  style={{
+-                    opacity: unread ? config.opacity.P500 : config.opacity.P300,
+-                  }}
+-                  filled={selected}
+-                  size="100"
+-                  joinRule={room.getJoinRule()}
+-                  roomType={room.getType()}
+-                />
+-              )}
+-            </Avatar>
+-            <Box as="span" grow="Yes">
++            <Box as="span" shrink="No" style={{ position: 'relative', display: 'inline-flex' }}>
++              <Avatar size={direct ? '300' : '200'} radii={direct ? 'Pill' : '400'}>
++                {showAvatar ? (
++                  <RoomAvatar
++                    roomId={room.roomId}
++                    src={
++                      direct
++                        ? getDirectRoomAvatarUrl(mx, room, 96, useAuthentication)
++                        : getRoomAvatarUrl(mx, room, 96, useAuthentication)
++                    }
++                    alt={roomName}
++                    renderFallback={() => (
++                      <Text as="span" size="H6">
++                        {nameInitials(roomName)}
++                      </Text>
++                    )}
++                  />
++                ) : (
++                  icon && (
++                    <Icon src={icon} size="100" style={{ opacity: unread || selected ? 1 : 0.7 }} />
++                  )
++                )}
++                {!showAvatar && !icon && (
++                  <RoomIcon
++                    style={{
++                      opacity: unread ? config.opacity.P500 : config.opacity.P300,
++                    }}
++                    filled={selected}
++                    size="100"
++                    joinRule={room.getJoinRule()}
++                    roomType={room.getType()}
++                  />
++                )}
++              </Avatar>
++              {dmPeer && <PresenceDot presence={dmPresence?.presence ?? Presence.Offline} />}
++            </Box>
++            <Box as="span" grow="Yes" direction="Column" style={{ minWidth: 0 }}>
+               <Text priority={unread ? '500' : '300'} as="span" size="Inherit" truncate>
+                 {roomName}
+               </Text>
++              {direct && dmOthers.length > 1 && (
++                <Text as="span" size="T200" truncate style={{ opacity: 0.75, fontWeight: 400 }}>
++                  {`${dmOthers.length + 1} Members`}
++                </Text>
 +              )}
-+              {!showAvatar && !icon && (
-                 <RoomIcon
-                   style={{
-                     opacity: unread ? config.opacity.P500 : config.opacity.P300,
-@@ -367,7 +393,7 @@ export function RoomNavItem({
+             </Box>
+             {!optionsVisible && !unread && !selected && typingMember.length > 0 && (
+               <Badge size="300" variant="Secondary" fill="Soft" radii="Pill" outlined>
                  <TypingIndicator size="300" disableAnimation />
                </Badge>
              )}
@@ -7025,7 +8499,7 @@ index 0834111..6e0f21a 100644
                <UnreadBadgeCenter>
                  <UnreadBadge highlight={unread.highlight > 0} count={unread.total} />
                </UnreadBadgeCenter>
-@@ -418,6 +444,8 @@ export function RoomNavItem({
+@@ -418,6 +459,8 @@ export function RoomNavItem({
                    room={room}
                    requestClose={() => setMenuAnchor(undefined)}
                    notificationMode={notificationMode}
@@ -11113,23 +12587,104 @@ index 6a25392..13dd68d 100644
        </Box>
      </Page>
 diff --git a/src/app/pages/client/direct/Direct.tsx b/src/app/pages/client/direct/Direct.tsx
-index 04edf10..d1fffad 100644
+index 04edf10..a33ef8a 100644
 --- a/src/app/pages/client/direct/Direct.tsx
 +++ b/src/app/pages/client/direct/Direct.tsx
-@@ -51,6 +51,8 @@ import {
+@@ -1,35 +1,18 @@
+-import React, { MouseEventHandler, forwardRef, useMemo, useRef, useState } from 'react';
+-import { useAtom, useAtomValue } from 'jotai';
+-import {
+-  Avatar,
+-  Box,
+-  Button,
+-  Icon,
+-  IconButton,
+-  Icons,
+-  Menu,
+-  MenuItem,
+-  PopOut,
+-  RectCords,
+-  Text,
+-  config,
+-  toRem,
+-} from 'folds';
++import React, { useMemo, useRef, useState } from 'react';
++import { useAtom, useAtomValue, useSetAtom } from 'jotai';
++import { Box, Icon, IconButton, Icons, Text, Tooltip, TooltipProvider, config, toRem } from 'folds';
+ import { useVirtualizer } from '@tanstack/react-virtual';
+-import FocusTrap from 'focus-trap-react';
+-import { useNavigate } from 'react-router-dom';
++import { useLocation, useNavigate } from 'react-router-dom';
+ import { useMatrixClient } from '../../../hooks/useMatrixClient';
+ import { factoryRoomIdByActivity } from '../../../utils/sort';
+ import {
+   NavButton,
+   NavCategory,
+   NavCategoryHeader,
+-  NavEmptyCenter,
+-  NavEmptyLayout,
+   NavItem,
+   NavItemContent,
+ } from '../../../components/nav';
+-import { getDirectCreatePath, getDirectRoomPath } from '../../pathUtils';
++import { getDirectRoomPath } from '../../pathUtils';
+ import { getCanonicalAliasOrRoomId } from '../../../utils/matrix';
+ import { useSelectedRoom } from '../../../hooks/router/useSelectedRoom';
+ import { VirtualTile } from '../../../components/virtualizer';
+@@ -41,129 +24,44 @@ import { useNavToActivePathMapper } from '../../../hooks/useNavToActivePathMappe
+ import { useDirectRooms } from './useDirectRooms';
+ import { PageNav, PageNavContent, PageNavHeader } from '../../../components/page';
+ import { useClosedNavCategoriesAtom } from '../../../state/hooks/closedNavCategories';
+-import { useRoomsUnread } from '../../../state/hooks/unread';
+-import { markAsRead } from '../../../utils/notifications';
+-import { stopPropagation } from '../../../utils/keyboard';
+-import { useSetting } from '../../../state/hooks/settings';
+-import { settingsAtom } from '../../../state/settings';
+ import {
+   getRoomNotificationMode,
    useRoomsNotificationPreferencesContext,
  } from '../../../hooks/useRoomsNotificationPreferences';
- import { useDirectCreateSelected } from '../../../hooks/router/useDirectSelected';
+-import { useDirectCreateSelected } from '../../../hooks/router/useDirectSelected';
+-
+-type DirectMenuProps = {
+-  requestClose: () => void;
+-};
+-const DirectMenu = forwardRef<HTMLDivElement, DirectMenuProps>(({ requestClose }, ref) => {
+-  const mx = useMatrixClient();
+-  const [hideActivity] = useSetting(settingsAtom, 'hideActivity');
+-  const orphanRooms = useDirectRooms();
+-  const unread = useRoomsUnread(orphanRooms, roomToUnreadAtom);
+-
+-  const handleMarkAsRead = () => {
+-    if (!unread) return;
+-    orphanRooms.forEach((rId) => markAsRead(mx, rId, hideActivity));
+-    requestClose();
+-  };
+-
+-  return (
+-    <Menu ref={ref} style={{ maxWidth: toRem(160), width: '100vw' }}>
+-      <Box direction="Column" gap="100" style={{ padding: config.space.S100 }}>
+-        <MenuItem
+-          onClick={handleMarkAsRead}
+-          size="300"
+-          after={<Icon size="100" src={Icons.CheckTwice} />}
+-          radii="300"
+-          aria-disabled={!unread}
+-        >
+-          <Text style={{ flexGrow: 1 }} as="span" size="T300" truncate>
+-            Mark as Read
+-          </Text>
+-        </MenuItem>
+-      </Box>
+-    </Menu>
+-  );
+-});
++import { searchModalAtom } from '../../../state/searchModal';
 +import { SidebarVoiceFooter, rayeT } from '../../../features/raye-voice';
 +import { NewGroupModal } from '../../../features/raye-voice/Friends';
++import { raye } from '../../../../colors.css';
  
- type DirectMenuProps = {
-   requestClose: () => void;
-@@ -86,55 +88,36 @@ const DirectMenu = forwardRef<HTMLDivElement, DirectMenuProps>(({ requestClose }
-   );
- });
- 
-+// "Find or start a conversation": opens the member search of the Friends page.
++// "Find or start a conversation" opens the quick switcher (Ctrl+K), as in Discord.
  function DirectHeader() {
 -  const [menuAnchor, setMenuAnchor] = useState<RectCords>();
 -
@@ -11141,7 +12696,7 @@ index 04edf10..d1fffad 100644
 -    });
 -  };
 -
-+  const navigate = useNavigate();
++  const openSearch = useSetAtom(searchModalAtom);
    return (
 -    <>
 -      <PageNavHeader>
@@ -11156,30 +12711,7 @@ index 04edf10..d1fffad 100644
 -              <Icon src={Icons.VerticalDots} size="200" />
 -            </IconButton>
 -          </Box>
-+    <PageNavHeader>
-+      <Box grow="Yes" alignItems="Center">
-+        <Box
-+          as="button"
-+          type="button"
-+          grow="Yes"
-+          alignItems="Center"
-+          onClick={() => navigate('/direct/friends/?tab=add')}
-+          data-testid="find-conversation"
-+          style={{
-+            height: toRem(30),
-+            padding: `0 ${config.space.S200}`,
-+            borderRadius: config.radii.R300,
-+            border: 'none',
-+            background: 'rgba(0, 0, 0, 0.28)',
-+            color: 'inherit',
-+            cursor: 'pointer',
-+            textAlign: 'left',
-+          }}
-+        >
-+          <Text size="T200" priority="300" truncate>
-+            {rayeT('findConversation')}
-+          </Text>
-         </Box>
+-        </Box>
 -      </PageNavHeader>
 -      <PopOut
 -        anchor={menuAnchor}
@@ -11203,15 +12735,26 @@ index 04edf10..d1fffad 100644
 -        }
 -      />
 -    </>
-+      </Box>
-+    </PageNavHeader>
-   );
- }
- 
-@@ -155,13 +138,7 @@ function DirectEmpty() {
-             You do not have any direct messages yet.
-           </Text>
-         }
+-  );
+-}
+-
+-function DirectEmpty() {
+-  const navigate = useNavigate();
+-
+-  return (
+-    <NavEmptyCenter>
+-      <NavEmptyLayout
+-        icon={<Icon size="600" src={Icons.Mention} />}
+-        title={
+-          <Text size="H5" align="Center">
+-            No Direct Messages
+-          </Text>
+-        }
+-        content={
+-          <Text size="T300" align="Center">
+-            You do not have any direct messages yet.
+-          </Text>
+-        }
 -        options={
 -          <Button variant="Secondary" size="300" onClick={() => navigate(getDirectCreatePath())}>
 -            <Text size="B300" truncate>
@@ -11219,75 +12762,224 @@ index 04edf10..d1fffad 100644
 -            </Text>
 -          </Button>
 -        }
-+        options={undefined}
-       />
-     </NavEmptyCenter>
+-      />
+-    </NavEmptyCenter>
++    <PageNavHeader>
++      <Box
++        as="button"
++        type="button"
++        grow="Yes"
++        alignItems="Center"
++        onClick={() => openSearch(true)}
++        data-testid="find-conversation"
++        aria-keyshortcuts="Control+K"
++        style={{
++          height: toRem(28),
++          padding: `0 ${config.space.S200}`,
++          borderRadius: config.radii.R300,
++          border: 'none',
++          background: raye.rail,
++          color: raye.textMuted,
++          cursor: 'pointer',
++          textAlign: 'left',
++        }}
++      >
++        <Text size="T200" truncate>
++          {rayeT('findConversation')}
++        </Text>
++      </Box>
++    </PageNavHeader>
    );
-@@ -182,6 +159,7 @@ export function Direct() {
+ }
+ 
+@@ -176,12 +74,11 @@ export function Direct() {
+   const notificationPreferences = useRoomsNotificationPreferencesContext();
+   const roomToUnread = useAtomValue(roomToUnreadAtom);
+   const navigate = useNavigate();
+-
+-  const createDirectSelected = useDirectCreateSelected();
+-
++  const location = useLocation();
    const selectedRoomId = useSelectedRoom();
-   const noRoomToDisplay = directs.length === 0;
+-  const noRoomToDisplay = directs.length === 0;
++  const friendsSelected = !selectedRoomId && /^\/direct\/?(friends\/?)?$/.test(location.pathname);
    const [closedCategories, setClosedCategories] = useAtom(useClosedNavCategoriesAtom());
 +  const [groupOpen, setGroupOpen] = useState(false);
  
    const sortedDirects = useMemo(() => {
      const items = Array.from(directs).sort(factoryRoomIdByActivity(mx));
-@@ -206,21 +184,35 @@ export function Direct() {
+@@ -194,7 +91,7 @@ export function Direct() {
+   const virtualizer = useVirtualizer({
+     count: sortedDirects.length,
+     getScrollElement: () => scrollRef.current,
+-    estimateSize: () => 38,
++    estimateSize: () => 44,
+     overscan: 10,
+   });
+ 
+@@ -205,76 +102,98 @@ export function Direct() {
+   return (
      <PageNav>
        <DirectHeader />
-       {noRoomToDisplay ? (
+-      {noRoomToDisplay ? (
 -        <DirectEmpty />
-+        <Box grow="Yes" direction="Column">
+-      ) : (
+-        <PageNavContent scrollRef={scrollRef}>
+-          <Box direction="Column" gap="300">
+-            <NavCategory>
+-              <NavItem variant="Background" radii="400" aria-selected={createDirectSelected}>
+-                <NavButton onClick={() => navigate(getDirectCreatePath())}>
+-                  <NavItemContent>
+-                    <Box as="span" grow="Yes" alignItems="Center" gap="200">
+-                      <Avatar size="200" radii="400">
+-                        <Icon src={Icons.Plus} size="100" />
+-                      </Avatar>
+-                      <Box as="span" grow="Yes">
+-                        <Text as="span" size="Inherit" truncate>
+-                          Create Chat
+-                        </Text>
+-                      </Box>
+-                    </Box>
+-                  </NavItemContent>
+-                </NavButton>
+-              </NavItem>
+-            </NavCategory>
+-            <NavCategory>
+-              <NavCategoryHeader>
+-                <RoomNavCategoryButton
+-                  closed={closedCategories.has(DEFAULT_CATEGORY_ID)}
+-                  data-category-id={DEFAULT_CATEGORY_ID}
+-                  onClick={handleCategoryClick}
+-                >
+-                  Chats
+-                </RoomNavCategoryButton>
+-              </NavCategoryHeader>
+-              <div
+-                style={{
+-                  position: 'relative',
+-                  height: virtualizer.getTotalSize(),
+-                }}
++      <PageNavContent scrollRef={scrollRef}>
++        <Box direction="Column" gap="300">
 +          <NavCategory>
-+            <NavItem variant="Background" radii="400">
-+              <NavButton onClick={() => navigate('/direct/friends/')}>
++            <NavItem variant="Background" radii="400" aria-selected={friendsSelected}>
++              <NavButton onClick={() => navigate('/direct/friends/')} data-testid="friends-nav">
 +                <NavItemContent>
-+                  <Box as="span" grow="Yes" alignItems="Center" gap="200">
-+                    <Icon src={Icons.User} size="100" />
-+                    <Text as="span" size="Inherit">{rayeT('friends')}</Text>
++                  <Box
++                    as="span"
++                    grow="Yes"
++                    alignItems="Center"
++                    gap="300"
++                    style={{ minHeight: toRem(40) }}
++                  >
++                    <Icon src={Icons.User} size="200" filled={friendsSelected} />
++                    <Text as="span" size="Inherit" truncate>
++                      {rayeT('friends')}
++                    </Text>
 +                  </Box>
 +                </NavItemContent>
 +              </NavButton>
 +            </NavItem>
 +          </NavCategory>
-+          <DirectEmpty />
++          <NavCategory>
++            <NavCategoryHeader>
++              <RoomNavCategoryButton
++                closed={closedCategories.has(DEFAULT_CATEGORY_ID)}
++                data-category-id={DEFAULT_CATEGORY_ID}
++                onClick={handleCategoryClick}
+               >
+-                {virtualizer.getVirtualItems().map((vItem) => {
+-                  const roomId = sortedDirects[vItem.index];
+-                  const room = mx.getRoom(roomId);
+-                  if (!room) return null;
+-                  const selected = selectedRoomId === roomId;
+-
+-                  return (
+-                    <VirtualTile
+-                      virtualItem={vItem}
+-                      key={vItem.index}
+-                      ref={virtualizer.measureElement}
+-                    >
+-                      <RoomNavItem
+-                        room={room}
+-                        selected={selected}
+-                        showAvatar
+-                        direct
+-                        linkPath={getDirectRoomPath(getCanonicalAliasOrRoomId(mx, roomId))}
+-                        notificationMode={getRoomNotificationMode(
+-                          notificationPreferences,
+-                          room.roomId
+-                        )}
+-                      />
+-                    </VirtualTile>
+-                  );
+-                })}
+-              </div>
+-            </NavCategory>
+-          </Box>
+-        </PageNavContent>
+-      )}
++                {rayeT('directMessages')}
++              </RoomNavCategoryButton>
++              <TooltipProvider
++                position="Top"
++                offset={4}
++                tooltip={
++                  <Tooltip>
++                    <Text size="T200">{rayeT('newGroup')}</Text>
++                  </Tooltip>
++                }
++              >
++                {(triggerRef) => (
++                  <IconButton
++                    ref={triggerRef}
++                    size="300"
++                    radii="300"
++                    variant="Background"
++                    fill="None"
++                    onClick={() => setGroupOpen(true)}
++                    aria-label={rayeT('newGroup')}
++                    data-testid="new-group-dm"
++                  >
++                    <Icon size="50" src={Icons.Plus} />
++                  </IconButton>
++                )}
++              </TooltipProvider>
++            </NavCategoryHeader>
++            {sortedDirects.length === 0 && (
++              <Text size="T200" style={{ color: raye.textMuted, padding: `${config.space.S200}` }}>
++                {rayeT('noDirects')}
++              </Text>
++            )}
++            <div style={{ position: 'relative', height: virtualizer.getTotalSize() }}>
++              {virtualizer.getVirtualItems().map((vItem) => {
++                const roomId = sortedDirects[vItem.index];
++                const room = mx.getRoom(roomId);
++                if (!room) return null;
++                return (
++                  <VirtualTile
++                    virtualItem={vItem}
++                    key={vItem.index}
++                    ref={virtualizer.measureElement}
++                  >
++                    <RoomNavItem
++                      room={room}
++                      selected={selectedRoomId === roomId}
++                      showAvatar
++                      direct
++                      linkPath={getDirectRoomPath(getCanonicalAliasOrRoomId(mx, roomId))}
++                      notificationMode={getRoomNotificationMode(
++                        notificationPreferences,
++                        room.roomId
++                      )}
++                    />
++                  </VirtualTile>
++                );
++              })}
++            </div>
++          </NavCategory>
 +        </Box>
-       ) : (
-         <PageNavContent scrollRef={scrollRef}>
-           <Box direction="Column" gap="300">
-             <NavCategory>
-               <NavItem variant="Background" radii="400" aria-selected={createDirectSelected}>
--                <NavButton onClick={() => navigate(getDirectCreatePath())}>
-+                <NavButton onClick={() => navigate('/direct/friends/')} data-testid="friends-nav">
-                   <NavItemContent>
-                     <Box as="span" grow="Yes" alignItems="Center" gap="200">
-                       <Avatar size="200" radii="400">
--                        <Icon src={Icons.Plus} size="100" />
-+                        <Icon src={Icons.User} size="100" />
-                       </Avatar>
-                       <Box as="span" grow="Yes">
-                         <Text as="span" size="Inherit" truncate>
--                          Create Chat
-+                          {rayeT('friends')}
-                         </Text>
-                       </Box>
-                     </Box>
-@@ -235,8 +227,11 @@ export function Direct() {
-                   data-category-id={DEFAULT_CATEGORY_ID}
-                   onClick={handleCategoryClick}
-                 >
--                  Chats
-+                  {rayeT('directMessages')}
-                 </RoomNavCategoryButton>
-+                <IconButton size="300" radii="300" variant="Background" onClick={() => setGroupOpen(true)} aria-label={rayeT('newGroup')}>
-+                  <Icon size="50" src={Icons.Plus} />
-+                </IconButton>
-               </NavCategoryHeader>
-               <div
-                 style={{
-@@ -275,6 +270,8 @@ export function Direct() {
-           </Box>
-         </PageNavContent>
-       )}
++      </PageNavContent>
 +      <SidebarVoiceFooter />
 +      {groupOpen && <NewGroupModal onClose={() => setGroupOpen(false)} />}
      </PageNav>
@@ -12607,10 +14299,10 @@ index 498d4f7..f23e064 100644
  
  export const clearLoginData = async () => {
 diff --git a/src/colors.css.ts b/src/colors.css.ts
-index 268cbf7..85ebfdb 100644
+index 268cbf7..73f314d 100644
 --- a/src/colors.css.ts
 +++ b/src/colors.css.ts
-@@ -1,6 +1,164 @@
+@@ -1,6 +1,170 @@
 -import { createTheme } from '@vanilla-extract/css';
 +import { createTheme, createThemeContract, globalStyle } from '@vanilla-extract/css';
  import { color } from 'folds';
@@ -12639,6 +14331,8 @@ index 268cbf7..85ebfdb 100644
 +  offline: null,
 +  speaking: null,
 +  live: null,
++  stage: null,
++  tile: null,
 +});
 +
 +export const rayeNightTokens = createTheme(raye, {
@@ -12660,6 +14354,8 @@ index 268cbf7..85ebfdb 100644
 +  offline: '#80848E',
 +  speaking: '#23A55A',
 +  live: '#ED4245',
++  stage: '#0B0A0E',
++  tile: '#1F1E25',
 +});
 +
 +export const rayeDayTokens = createTheme(raye, {
@@ -12681,6 +14377,8 @@ index 268cbf7..85ebfdb 100644
 +  offline: '#80848E',
 +  speaking: '#1F9D55',
 +  live: '#DA373C',
++  stage: '#111014',
++  tile: '#26242C',
 +});
 +
 +// Raye Day: white conversation, tinted lists, Raye purple accent.
@@ -12776,7 +14474,7 @@ index 268cbf7..85ebfdb 100644
  export const silverTheme = createTheme(color, {
    Background: {
      Container: '#DEDEDE',
-@@ -98,100 +256,102 @@ export const silverTheme = createTheme(color, {
+@@ -98,100 +262,102 @@ export const silverTheme = createTheme(color, {
    },
  });
  
@@ -12946,7 +14644,7 @@ index 268cbf7..85ebfdb 100644
    },
  };
  
-@@ -236,3 +396,44 @@ export const butterTheme = createTheme(color, {
+@@ -236,3 +402,44 @@ export const butterTheme = createTheme(color, {
      OnContainer: '#F2EED3',
    },
  });

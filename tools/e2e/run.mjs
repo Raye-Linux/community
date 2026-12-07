@@ -293,7 +293,7 @@ async function dm() {
     const b = await client(browser, B, { path: friends });
     await Promise.all([a, b].map((c) => c.page.waitForSelector('[data-testid=friends-view]', { timeout: 90000 })));
     // A opens the DM from the Friends page, like a person would.
-    await a.page.click('[data-testid=friends-view] button:has-text("New message")');
+    await a.page.click('[data-testid=friends-tab-add]');
     await a.page.fill('[data-testid=friends-view] input[aria-label="Search members"]', B.name);
     await a.page.click(`[data-testid=friend-row]:has-text("${B.name}") button[aria-label="Message"]`);
     await a.page.waitForSelector('button[aria-label="Start voice call"]', { timeout: 60000 });

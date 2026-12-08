@@ -58,7 +58,7 @@ pub async fn role(app: &Shared, account: Uuid) -> Result<PlatformRole> {
         return Ok(PlatformRole::Owner);
     }
     let r: Option<(String,)> = sqlx::query_as(
-        "SELECT role FROM platform_roles WHERE account_id = $1 AND revoked_at IS NULL",
+        "SELECT role FROM platform_roles WHERE account_id = $1 AND revoked_at IS NULL AND role <> 'platform_owner'",
     )
     .bind(account)
     .fetch_optional(&app.db)
@@ -194,6 +194,9 @@ pub async fn sanction(State(app): State<Shared>, Member(v): Member, Path(account
         return Err(Error::Forbidden);
     }
     let reason = audit_reason(&req.reason)?;
+    if reason.trim().is_empty() {
+        return Err(Error::Bad("reason_required"));
+    }
     let expires = match req.kind.as_str() {
         "warning" => None,
         "suspension" => Some(OffsetDateTime::now_utc() + Duration::minutes(req.minutes.filter(|n| (1..=525600).contains(n)).ok_or(Error::Bad("bad_duration"))?)),

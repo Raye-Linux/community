@@ -47,12 +47,12 @@ fn with_db(url: &str, name: &str) -> String {
 }
 
 pub async fn app_with(staff: Vec<Uuid>) -> Option<App> {
-    build(staff, None, None).await
+    build(staff, None, None, None).await
 }
 
 /// The same, with a Matrix signing key, so the token route is mounted.
 pub async fn app_matrix() -> Option<App> {
-    build(vec![], Some(SigningKey::from_bytes(&[9u8; 32])), None).await
+    build(vec![], Some(SigningKey::from_bytes(&[9u8; 32])), None, None).await
 }
 
 /// Test-only Matrix membership: a fixed table instead of the homeserver.
@@ -69,10 +69,19 @@ impl MembershipOracle for FakeMembership {
 
 /// Matrix routes mounted, Matrix membership answered by `joined`.
 pub async fn app_calls(joined: Arc<FakeMembership>) -> Option<App> {
-    build(vec![], Some(SigningKey::from_bytes(&[9u8; 32])), Some(joined)).await
+    build(vec![], Some(SigningKey::from_bytes(&[9u8; 32])), Some(joined), None).await
 }
 
-async fn build(staff: Vec<Uuid>, matrix_key: Option<SigningKey>, joined: Option<Arc<FakeMembership>>) -> Option<App> {
+pub async fn app_platform(owner: Uuid) -> Option<App> {
+    build(vec![], None, None, Some(owner)).await
+}
+
+async fn build(
+    staff: Vec<Uuid>,
+    matrix_key: Option<SigningKey>,
+    joined: Option<Arc<FakeMembership>>,
+    platform_owner_id: Option<Uuid>,
+) -> Option<App> {
     let Ok(admin_url) = std::env::var("RAYE_COMMUNITY_TEST_DB") else {
         eprintln!("RAYE_COMMUNITY_TEST_DB is not set, skipping");
         return None;
@@ -89,7 +98,7 @@ async fn build(staff: Vec<Uuid>, matrix_key: Option<SigningKey>, joined: Option<
         account_url: ACCOUNT.into(),
         ticket_key: key().verifying_key(),
         trust_proxy: false,
-        platform_owner_id: None,
+        platform_owner_id,
         matrix_key,
         matrix_homeserver: "http://127.0.0.1:8008".into(),
         matrix_domain: "rayelinux.com".into(),

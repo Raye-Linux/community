@@ -27,12 +27,16 @@ async fn community_admin_cannot_reach_platform_safety() {
 
 #[tokio::test]
 async fn platform_owner_staff_scopes_and_self_promotion_are_enforced() {
-    let Some(app) = app().await else { return };
-    let owner = app.sign_in("Owner").await;
+    let owner_id = Uuid::new_v4();
+    let Some(app) = app_platform(owner_id).await else { return };
+    let owner = app.sign_in_as(owner_id, "Owner").await;
     let safety = app.sign_in("Safety").await;
     let support = app.sign_in("Support").await;
     let target = app.sign_in("Target").await;
-    platform_role(&app, owner.id, "platform_owner", owner.id).await;
+    let former_owner = app.sign_in("Former Owner").await;
+    platform_role(&app, former_owner.id, "platform_owner", owner.id).await;
+    assert_eq!(app.req(&former_owner, Method::GET, "/api/platform/state", None).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(app.req(&former_owner, Method::PUT, &format!("/api/platform/staff/{}", target.id), Some(json!({"role":"support"}))).await.0, StatusCode::FORBIDDEN);
     platform_role(&app, safety.id, "trust_safety", owner.id).await;
     platform_role(&app, support.id, "support", owner.id).await;
 
@@ -61,10 +65,11 @@ async fn platform_owner_staff_scopes_and_self_promotion_are_enforced() {
 #[tokio::test]
 async fn global_suspension_revokes_sessions_and_is_not_bypassable_by_old_cookie() {
     let owner_id = Uuid::new_v4();
-    let Some(app) = app_with(vec![]).await else { return };
+    let Some(app) = app_platform(owner_id).await else { return };
     let owner = app.sign_in_as(owner_id, "Owner").await;
     let target = app.sign_in("Target").await;
-    platform_role(&app, owner.id, "platform_owner", owner.id).await;
+    assert_eq!(app.req(&owner, Method::POST, &format!("/api/platform/sanctions/{}", target.id), Some(json!({"kind":"suspension","minutes":10,"reason":"  "}))).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(app.req(&target, Method::GET, "/api/channels", None).await.0, StatusCode::OK);
     assert_eq!(app.req(&owner, Method::POST, &format!("/api/platform/sanctions/{}", target.id), Some(json!({"kind":"suspension","minutes":10,"reason":"abuse"}))).await.0, StatusCode::OK);
     assert_eq!(app.req(&target, Method::GET, "/api/channels", None).await.0, StatusCode::UNAUTHORIZED, "the sanction revokes the existing session");
     app.drop_db().await;

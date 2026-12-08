@@ -125,7 +125,7 @@ def main():
                     RAYE_COMMUNITY_DATABASE_URL=database, RAYE_COMMUNITY_LISTEN=f"127.0.0.1:{COMMUNITY_PORT}",
                     RAYE_COMMUNITY_BASE_URL=ORIGIN, RAYE_COMMUNITY_ACCOUNT_URL=ORIGIN,
                     RAYE_COMMUNITY_MATRIX_HOMESERVER=f"http://127.0.0.1:{MATRIX_PORT}", RAYE_COMMUNITY_MATRIX_DOMAIN=DOMAIN,
-                    RAYE_MATRIX_ADMIN_TOKEN=token, RAYE_COMMUNITY_STUN_URLS="", RAYE_COMMUNITY_TRUST_PROXY="1", RUST_LOG="warn")
+                    RAYE_MATRIX_ADMIN_TOKEN=token, RAYE_COMMUNITY_STUN_URLS=",", RAYE_COMMUNITY_TRUST_PROXY="1", RUST_LOG="warn")
         community = start(stack, [binary], out / "community.log", cenv)
         bench["wait_for"](client, f"http://127.0.0.1:{COMMUNITY_PORT}/healthz", community)
         start(stack, ["node", Path(__file__).parent / "proxy.mjs", str(PROXY_PORT), str(dist), str(MATRIX_PORT), str(COMMUNITY_PORT)], out / "proxy.log", os.environ)

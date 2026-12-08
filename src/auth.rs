@@ -244,6 +244,7 @@ impl FromRequestParts<Shared> for Member {
 #[derive(Deserialize)]
 pub struct StartQuery {
     silent: Option<String>,
+    screen: Option<String>,
 }
 
 /// `GET /auth/start`: a state only this browser holds, then the account site.
@@ -252,8 +253,11 @@ pub struct StartQuery {
 pub async fn start(State(app): State<Shared>, Query(q): Query<StartQuery>) -> Response {
     let state = random_token();
     let silent = matches!(q.silent.as_deref(), Some("1" | "true"));
+    let signup = !silent && q.screen.as_deref() == Some("signup");
     let to = if silent {
         format!("{}/account/community/ticket?state={state}&prompt=none", app.config.account_url)
+    } else if signup {
+        format!("{}/account/community/ticket?state={state}&screen=signup", app.config.account_url)
     } else {
         format!("{}/account/community/ticket?state={state}", app.config.account_url)
     };

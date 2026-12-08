@@ -465,6 +465,9 @@ pub async fn award(State(app): State<Shared>, Member(v): Member, Path(target): P
     require_admin_over(&app, &v, target).await?;
     let row: Option<(bool, i32)> = sqlx::query_as("SELECT derived, max_level FROM badges WHERE id = $1").bind(&a.badge_id).fetch_optional(&app.db).await?;
     let Some((derived, max_level)) = row else { return Err(Error::NotFound) };
+    if a.badge_id == "founder" {
+        return Err(Error::Forbidden);
+    }
     if derived {
         return Err(Error::Bad("derived_badge"));
     }
@@ -494,6 +497,9 @@ pub async fn award(State(app): State<Shared>, Member(v): Member, Path(target): P
 /// `DELETE /api/admin/accounts/{id}/badges/{badge}`
 pub async fn revoke(State(app): State<Shared>, Member(v): Member, Path((target, badge)): Path<(Uuid, String)>) -> Result<Json<Value>> {
     require_admin_over(&app, &v, target).await?;
+    if badge == "founder" {
+        return Err(Error::Forbidden);
+    }
     sqlx::query("UPDATE account_badges SET revoked_at = now() WHERE account_id = $1 AND badge_id = $2 AND revoked_at IS NULL")
         .bind(target)
         .bind(&badge)

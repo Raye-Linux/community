@@ -331,9 +331,20 @@ async fn list_community_rooms(hs: &str, token: &str) -> Vec<String> {
     out
 }
 
-async fn push_tags_all_rooms(hs: &str, token: &str, roles: &[ServerRole]) {
+async fn primary_room_ids(app: &Shared, token: &str) -> Result<Vec<String>> {
+    let root = root_space_id(app, token).await.ok_or(Error::NotFound)?;
+    ensure_metadata(app).await;
+    let mut rooms: Vec<String> = sqlx::query_scalar("SELECT room_id FROM channel_metadata")
+        .fetch_all(&app.db)
+        .await?;
+    rooms.push(root);
+    Ok(rooms)
+}
+
+async fn push_tags_all_rooms(app: &Shared, token: &str, roles: &[ServerRole]) {
     let tags = build_tags_json(roles);
-    let rooms = list_community_rooms(hs, token).await;
+    let Ok(rooms) = primary_room_ids(app, token).await else { return };
+    let hs = &app.config.matrix_homeserver;
     for rid in rooms {
         let _ = mx_req(
             hs,
@@ -450,7 +461,7 @@ pub async fn get_state(State(app): State<Shared>, Member(v): Member) -> Result<J
 
     // Load live channels & categories from Tuwunel
     let hs = &app.config.matrix_homeserver;
-    let rooms = list_community_rooms(hs, &token).await;
+    let rooms = primary_room_ids(&app, &token).await?;
     let mut parent_of: HashMap<String, String> = HashMap::new();
     let mut raw_channels: Vec<(String, Option<String>, String, String, bool, bool, i64)> = Vec::new();
 
@@ -580,7 +591,7 @@ pub async fn create_role(
     .map_err(|_| Error::Conflict("role_exists_or_power_level_taken"))?;
 
     let roles = load_roles(&app).await?;
-    push_tags_all_rooms(&app.config.matrix_homeserver, &token, &roles).await;
+    push_tags_all_rooms(&app, &token, &roles).await;
 
     Ok(Json(ServerRole {
         id,
@@ -633,7 +644,7 @@ pub async fn update_role(
     };
 
     let roles = load_roles(&app).await?;
-    push_tags_all_rooms(&app.config.matrix_homeserver, &token, &roles).await;
+    push_tags_all_rooms(&app, &token, &roles).await;
 
     Ok(Json(ServerRole {
         id,
@@ -659,7 +670,7 @@ pub async fn delete_role(
         return Err(Error::Bad("cannot_delete_system_role"));
     }
     let roles = load_roles(&app).await?;
-    push_tags_all_rooms(&app.config.matrix_homeserver, &token, &roles).await;
+    push_tags_all_rooms(&app, &token, &roles).await;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -753,7 +764,9 @@ async fn propagate_roles(app: &Shared, token: &str, account_id: Uuid, clean_ids:
             .unwrap_or_default()
             .into_iter()
             .collect();
-        let rooms: Vec<String> = list_community_rooms(hs, &token).await.into_iter().filter(|r| !dms.contains(r)).collect();
+        let Ok(rooms) = primary_room_ids(app, &token).await else {
+            return;
+        };
 
         // Load overrides to know which private rooms this member can view
         let ov_rows = sqlx::query_as::<_, (String, String, Option<bool>)>(
@@ -769,7 +782,7 @@ async fn propagate_roles(app: &Shared, token: &str, account_id: Uuid, clean_ids:
             }
         }
 
-        for rid in rooms {
+        for rid in rooms.into_iter().filter(|id| !dms.contains(id)) {
             let q = pct(&rid);
             if !banned_in_db {
                 // Only bans this server made (mirrors of a database ban): a
@@ -1710,12 +1723,20 @@ pub async fn update_channel(
 
 pub async fn delete_channel(State(app): State<Shared>, Member(v): Member, Path(room_id): Path<String>) -> Result<Json<Value>> {
     let token = require_channel_manager(&app, &v).await?;
+    let root = root_space_id(&app, &token).await.ok_or(Error::NotFound)?;
+    ensure_metadata(&app).await;
+    meta_for(&app, &room_id)
+        .await?
+        .filter(|meta| meta.channel_type != "category")
+        .ok_or(Error::NotFound)?;
+    let mut parents: Vec<String> = sqlx::query_scalar(
+        "SELECT room_id FROM channel_metadata WHERE channel_type = 'category'",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    parents.push(root);
     let hs = &app.config.matrix_homeserver;
-    // Detach from any parent space (empty content removes the m.space.child link).
-    for rid in list_community_rooms(hs, &token).await {
-        if rid == room_id {
-            continue;
-        }
+    for rid in parents {
         let path = format!("/_matrix/client/v3/rooms/{}/state/m.space.child/{}", pct(&rid), pct(&room_id));
         if mx_req(hs, &token, "GET", &path, None).await.is_ok() {
             let _ = mx_req(hs, &token, "PUT", &path, Some(json!({}))).await;

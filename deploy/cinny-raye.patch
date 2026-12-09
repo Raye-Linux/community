@@ -39,15 +39,16 @@ index 7a8012e..7880e31 100644
          />
        )}
 diff --git a/src/app/components/editor/output.ts b/src/app/components/editor/output.ts
-index 2942a83..d4d03da 100644
+index 2942a83..fcecca5 100644
 --- a/src/app/components/editor/output.ts
 +++ b/src/app/components/editor/output.ts
-@@ -212,7 +212,7 @@ export const getMentions = (mx: MatrixClient, roomId: string, editor: Editor): M
+@@ -212,7 +212,8 @@ export const getMentions = (mx: MatrixClient, roomId: string, editor: Editor): M
      if (node.type === BlockType.CodeBlock) return;
  
      if (node.type === BlockType.Mention) {
 -      if (node.name === '@room') {
-+      if (node.name === '@room' || node.name === '@everyone' || node.name === '@here') {
++      // @here is resolved when the message is sent: the members online now
++      if (node.name === '@room' || node.name === '@everyone') {
          mentionData.room = true;
        }
  
@@ -869,15 +870,39 @@ index ae42da8..8023780 100644
      </PowerLevelsContextProvider>
    );
 diff --git a/src/app/features/room/RoomInput.tsx b/src/app/features/room/RoomInput.tsx
-index 4667542..9aa377a 100644
+index 4667542..c3fe79e 100644
 --- a/src/app/features/room/RoomInput.tsx
 +++ b/src/app/features/room/RoomInput.tsx
-@@ -343,6 +343,9 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
+@@ -343,6 +343,33 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
        const body = plainText;
        const formattedBody = customHtml;
        const mentionData = getMentions(mx, roomId, editor);
-+      if (/(^|\s)@(everyone|here|room)\b/i.test(body)) {
-+        mentionData.room = true;
++      // @everyone notifies the whole channel; @here only the members online now,
++      // as on Discord. Both need the channel's "notify everyone" level, which the
++      // server checks for @everyone; @here is checked here, before it is sent.
++      const pingAll = /(^|\s)@(everyone|room)\b/i.test(body);
++      const pingHere = /(^|\s)@here\b/i.test(body);
++      if (pingAll || pingHere) {
++        const levels =
++          room.currentState.getStateEvents('m.room.power_levels', '')?.getContent() ?? {};
++        const need =
++          typeof levels.notifications?.room === 'number' ? levels.notifications.room : 50;
++        const mine = room.getMember(mx.getUserId() ?? '')?.powerLevel ?? 0;
++        if (mine >= need) {
++          if (pingAll) {
++            mentionData.room = true;
++          } else {
++            room.getJoinedMembers().forEach((member) => {
++              const presence = mx.getUser(member.userId)?.presence;
++              if (
++                member.userId !== mx.getUserId() &&
++                (presence === 'online' || presence === 'unavailable')
++              ) {
++                mentionData.users.add(member.userId);
++              }
++            });
++          }
++        }
 +      }
  
        const content: IContent = {
@@ -2347,7 +2372,7 @@ index 9f17342..e3bc22e 100644
    };
  
 diff --git a/src/app/pages/client/ClientNonUIFeatures.tsx b/src/app/pages/client/ClientNonUIFeatures.tsx
-index ce952bf..c51d063 100644
+index ce952bf..928f2ca 100644
 --- a/src/app/pages/client/ClientNonUIFeatures.tsx
 +++ b/src/app/pages/client/ClientNonUIFeatures.tsx
 @@ -3,9 +3,9 @@ import React, { ReactNode, useCallback, useEffect, useRef } from 'react';
@@ -2380,16 +2405,37 @@ index ce952bf..c51d063 100644
  import { useSelectedRoom } from '../../hooks/router/useSelectedRoom';
  import { useInboxNotificationsSelected } from '../../hooks/router/useInbox';
  import { useMediaAuthentication } from '../../hooks/useMediaAuthentication';
-@@ -137,7 +138,7 @@ function MessageNotifications() {
+@@ -137,7 +138,28 @@ function MessageNotifications() {
    const [showNotifications] = useSetting(settingsAtom, 'showNotifications');
    const [notificationSound] = useSetting(settingsAtom, 'isNotificationSounds');
  
 -  const navigate = useNavigate();
 +  const { navigateRoom } = useRoomNavigate();
++
++  // Browsers only show notifications once the person allows them, and only ask
++  // after a click: ask once, on the first click or key press after sign-in, so a
++  // mention really notifies. The desktop app allows them on its own.
++  useEffect(() => {
++    if (!showNotifications || !('Notification' in window)) return undefined;
++    if (window.Notification.permission !== 'default') return undefined;
++    const ask = () => {
++      window.removeEventListener('pointerdown', ask);
++      window.removeEventListener('keydown', ask);
++      if (window.Notification.permission === 'default') {
++        window.Notification.requestPermission().catch(() => undefined);
++      }
++    };
++    window.addEventListener('pointerdown', ask);
++    window.addEventListener('keydown', ask);
++    return () => {
++      window.removeEventListener('pointerdown', ask);
++      window.removeEventListener('keydown', ask);
++    };
++  }, [showNotifications]);
    const notificationSelected = useInboxNotificationsSelected();
    const selectedRoomId = useSelectedRoom();
  
-@@ -146,22 +147,26 @@ function MessageNotifications() {
+@@ -146,22 +168,26 @@ function MessageNotifications() {
        roomName,
        roomAvatar,
        username,
@@ -2418,7 +2464,7 @@ index ce952bf..c51d063 100644
          noti.close();
          notifRef.current = undefined;
        };
-@@ -169,7 +174,7 @@ function MessageNotifications() {
+@@ -169,7 +195,7 @@ function MessageNotifications() {
        notifRef.current?.close();
        notifRef.current = noti;
      },
@@ -2427,7 +2473,7 @@ index ce952bf..c51d063 100644
    );
  
    const playSound = useCallback(() => {
-@@ -223,6 +228,10 @@ function MessageNotifications() {
+@@ -223,6 +249,10 @@ function MessageNotifications() {
            username: getMemberDisplayName(room, sender) ?? getMxIdLocalPart(sender) ?? sender,
            roomId: room.roomId,
            eventId,

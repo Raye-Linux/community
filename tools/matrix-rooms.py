@@ -17,7 +17,7 @@ SYNC_LOCK_KEY = 1380796755
 
 # Every public room auto-joined on a member's first Matrix sign-in (order matters).
 # Checked against WELCOME_ROOMS in src/matrix.rs by `cargo test`.
-ROOMS = ("rules", "welcome", "announcements", "release-notes", "videos", "roadmap", "general", "general-fr", "media", "show-your-desktop", "off-topic", "join-the-team", "help", "faq", "support", "bugs", "ideas", "game-optimization-requests", "gaming", "windows-apps", "development", "public-beta")
+ROOMS = ("rules", "welcome", "announcements", "release-notes", "videos", "general", "general-fr", "media", "show-your-desktop", "off-topic", "join-the-team", "help", "faq", "support", "bugs", "ideas", "game-optimization-requests", "gaming", "windows-apps", "development", "public-beta")
 
 # Full category (sub-space) -> room layout mirroring the Raye Linux Discord server.
 # Each room entry: (alias, display_name, topic, visibility, events_default, access_group)
@@ -37,7 +37,6 @@ CATEGORIES = (
         ("announcements", "announcements", "News about Raye Linux.", "public", 60, None),
         ("release-notes", "release-notes", "What changed in each version.", "public", 60, None),
         ("videos", "videos", "New Raye Linux videos.", "public", 60, None),
-        ("roadmap", "roadmap", "What is coming to Raye Linux, kept up to date.", "public", 60, None),
     )),
     ("community", "Community", "public", None, (
         ("general", "general", "Chat about Raye Linux and anything else, within the rules.", "public", 0, None),
@@ -124,7 +123,7 @@ SEED_MESSAGES = {
     "welcome": (
         "**Welcome to Raye Linux!**\n\n"
         "Say hello in `#general` (English) or `#general-fr` (Français), share your setup in `#show-your-desktop`, "
-        "and check `#announcements`, `#release-notes`, and `#roadmap` for the latest updates.\n\n"
+        "and check `#announcements` and `#release-notes` for the latest updates.\n\n"
         "Need help? Ask in `#help` (our Raye Assistant and community will help!) or open a private ticket in `#support`."
     ),
     "faq": (
@@ -465,22 +464,8 @@ def provision(matrix, *, bots=(), logo_path=None):
     return space
 
 
-def format_roadmap_text(roadmap_path):
-    data = json.loads(Path(roadmap_path).read_text(encoding="utf-8"))
-    lines = ["**Raye Linux Roadmap**", "", data.get("intro", ""), ""]
-    badge = {"done": "✅", "doing": "🔨", "planned": "🕒"}
-    for section in data.get("sections", []):
-        lines.append(f"### {section['title']}")
-        for state, text in section.get("items", []):
-            lines.append(f"- {badge.get(state, '•')} {text}")
-        lines.append("")
-    return "\n".join(lines).strip()
-
-
-def seed(matrix, roadmap_path=None):
+def seed(matrix):
     messages = dict(SEED_MESSAGES)
-    if roadmap_path:
-        messages["roadmap"] = format_roadmap_text(roadmap_path)
     seeded = []
     for alias, body in messages.items():
         room = matrix.find(alias)
@@ -729,7 +714,6 @@ def main():
     parser.add_argument("--user", default=None, help="Optional single Matrix localpart to sync immediately")
     parser.add_argument("--staff-bot", default=None, help="Matrix user ID for Staff/Tickets bot (granted PL 95)")
     parser.add_argument("--assistant-bot", default=None, help="Matrix user ID for Raye Assistant bot (granted PL 60 / Bot role)")
-    parser.add_argument("--roadmap-json", default=None, help="Path to website/tools/roadmap.json for seeding #roadmap")
     parser.add_argument("--logo", default=None, help="Path to Raye Linux logo PNG for the root space avatar")
     args = parser.parse_args()
     try:
@@ -739,7 +723,7 @@ def main():
             if args.command == "sync":
                 sync(matrix, session, only_localpart=args.user)
             elif args.command == "seed":
-                seed(matrix, roadmap_path=args.roadmap_json)
+                seed(matrix)
             else:
                 bots = []
                 if args.staff_bot:

@@ -123,7 +123,7 @@ class StaffBot:
             return self.public_room_ids
         public_aliases = (
             "raye-linux", "rules", "welcome", "announcements", "release-notes",
-            "videos", "roadmap", "general", "general-fr", "media",
+            "videos", "general", "general-fr", "media",
             "show-your-desktop", "off-topic", "join-the-team", "help", "faq",
             "support", "bugs", "ideas", "game-optimization-requests", "gaming",
             "windows-apps", "development", "public-beta",
@@ -141,7 +141,7 @@ class StaffBot:
         key_aliases = (
             "raye-linux", "welcome", "support", "tickets-space", "team-commands", "team-chat",
             "moderation", "server-logs", "bot-actions", "ticket-logs",
-            "announcements", "release-notes", "roadmap",
+            "announcements", "release-notes",
         )
         for alias in key_aliases:
             rid = await self.client.resolve_alias(alias)

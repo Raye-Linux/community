@@ -427,7 +427,7 @@ def test_matrix_rooms_discord_parity_and_roles():
     # Every core Discord channel is provisioned
     room_aliases = {r[0] for r in mod.all_room_specs()}
     for required in (
-        "rules", "welcome", "announcements", "release-notes", "videos", "roadmap",
+        "rules", "welcome", "announcements", "release-notes", "videos",
         "general", "general-fr", "media", "show-your-desktop", "off-topic", "join-the-team",
         "help", "faq", "support", "bugs", "ideas", "game-optimization-requests",
         "gaming", "windows-apps", "development", "public-beta", "beta-testers", "beta-dev",

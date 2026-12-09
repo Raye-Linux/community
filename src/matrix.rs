@@ -33,7 +33,6 @@ const WELCOME_ROOMS: &[&str] = &[
     "announcements",
     "release-notes",
     "videos",
-    "roadmap",
     "general",
     "general-fr",
     "media",

@@ -1,3 +1,9 @@
+raye-community (1.0.3) resolute; urgency=medium
+
+  * Raye Community opens maximized on a screen too small for its page.
+
+ -- Raye Linux <raye-linux@users.noreply.github.com>  Thu, 10 Dec 2026 15:42:57 +0000
+
 raye-community (1.0.2) resolute; urgency=medium
 
   * Play a real two-tone ping sound on incoming desktop notifications, even

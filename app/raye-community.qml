@@ -97,6 +97,9 @@ ApplicationWindow {
     // Disk-based only once it has a name: switched here, before the first
     // page, so the sign-in is saved and survives a restart.
     Component.onCompleted: {
+        // a screen too small for the page: the window opens maximized
+        if (visible && (width > Screen.desktopAvailableWidth * 0.9 || height > Screen.desktopAvailableHeight * 0.9))
+            showMaximized()
         profile.offTheRecord = false;
         if (profile.httpUserAgent.indexOf("RayeCommunityDesktop") === -1)
             profile.httpUserAgent = profile.httpUserAgent + " RayeCommunityDesktop";

@@ -4,6 +4,7 @@
 
 override_dh_auto_test:
 	QT_QPA_PLATFORM=offscreen /usr/lib/qt6/bin/qmltestrunner -input app/tests
+	python3 -I -B app/tests/test_window_fit.py
 	desktop-file-validate app/raye-community.desktop
 
 execute_after_dh_install:

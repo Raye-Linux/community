@@ -127,6 +127,19 @@ ApplicationWindow {
         persistentCookiesPolicy: WebEngineProfile.ForcePersistentCookies
         httpCacheType: WebEngineProfile.DiskHttpCache
 
+        // Without this handler every download is dropped: files go to Downloads.
+        onDownloadRequested: function (download) {
+            if (!Nav.mayDownload(download.url, win.home)) {
+                download.cancel();
+                return;
+            }
+            download.accept();
+            download.isFinishedChanged.connect(function () {
+                if (download.state === WebEngineDownloadRequest.DownloadCompleted)
+                    desktop.notify(win.fr ? "Téléchargement terminé" : "Download complete", download.downloadFileName);
+            });
+        }
+
         onPresentNotification: function (notification) {
             if (Nav.origin(notification.origin) !== Nav.origin(win.home)) {
                 notification.close();

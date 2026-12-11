@@ -35,6 +35,18 @@ function decide(url, allowed) {
     return "browser";
 }
 
+// A file saved from the chat: served by the chat itself, or built by its
+// page (blob:<chat origin>/...).
+function mayDownload(url, home) {
+    var u = String(url);
+    var h = origin(home);
+    if (!h)
+        return false;
+    if (u.indexOf("blob:") === 0)
+        return origin(u.slice(5)) === h;
+    return origin(u) === h;
+}
+
 // The addresses come from the command line (for tests and other servers):
 //   --url=<community>  --account=<account site>
 // Plain http only on the loopback, like the servers themselves.

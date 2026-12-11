@@ -30,6 +30,16 @@ TestCase {
         compare(Nav.decide("https://community.rayelinux.com@evil.test/", allowed), "refuse", "an address with a user name");
     }
 
+    function test_files_from_the_chat_can_be_downloaded() {
+        const home = "https://community.rayelinux.com";
+        verify(Nav.mayDownload("https://community.rayelinux.com/_matrix/client/v1/media/download/rayelinux.com/abc", home));
+        verify(Nav.mayDownload("blob:https://community.rayelinux.com/6f1c2d3e-0000-4000-8000-000000000000", home));
+        verify(!Nav.mayDownload("https://evil.test/file.exe", home));
+        verify(!Nav.mayDownload("blob:https://evil.test/6f1c2d3e", home));
+        verify(!Nav.mayDownload("file:///etc/passwd", home));
+        verify(!Nav.mayDownload("", home));
+    }
+
     function test_addresses_from_the_command_line() {
         compare(Nav.setting(["qml", "--url=http://127.0.0.1:18790/"], "url", "https://d"), "http://127.0.0.1:18790");
         compare(Nav.setting(["--url=https://chat.example.test"], "url", "https://d"), "https://chat.example.test");

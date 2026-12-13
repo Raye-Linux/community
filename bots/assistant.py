@@ -488,9 +488,8 @@ async def run() -> None:
                 ) as r:
                     s = await r.json(content_type=None) if r.status == 200 else {}
                 stats_cache["text"] = (
-                    f"Live public Raye Linux statistics ({s['date']}): "
-                    f"{s['complete']} completed ISO downloads; {s['machines']} PCs have run Raye Linux "
-                    f"({s['machines_14d']} in the last 14 days)."
+                    "Live public Raye Linux statistics: "
+                    f"{s['complete']} completed ISO downloads; {s['machines']} PCs have run Raye Linux."
                 )
             except Exception:
                 pass

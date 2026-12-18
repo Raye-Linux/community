@@ -390,7 +390,7 @@ new file mode 100644
 index 0000000..821e14c
 --- /dev/null
 +++ b/src/app/features/room/RayeChannelBanner.tsx
-@@ -0,0 +1,316 @@
+@@ -0,0 +1,310 @@
 +import React, { useMemo, useState } from 'react';
 +import { Badge, Box, Button, Input, Text, config, toRem } from 'folds';
 +import { EventType, Room } from 'matrix-js-sdk';
@@ -411,12 +411,6 @@ index 0000000..821e14c
 +    subtitle: 'Browse questions or start a new post — Raye Assistant (AI) and the community reply in threads.',
 +    tags: ['General', 'Hardware', 'NVIDIA/GPU', 'Install', 'Windows Apps', 'Network'],
 +    placeholder: 'Question title (e.g. Wi-Fi adapter not detected after install)…',
-+  },
-+  '#bugs:': {
-+    title: 'Bug Reports Forum',
-+    subtitle: 'Report bugs with steps to reproduce, expected vs actual behavior, and screenshots.',
-+    tags: ['Desktop', 'Settings', 'Store', 'Installer', 'Gaming', 'Audio/Display'],
-+    placeholder: 'Bug summary (e.g. Display resets to 60 Hz after reboot)…',
 +  },
 +  '#ideas:': {
 +    title: 'Ideas & Suggestions Forum',

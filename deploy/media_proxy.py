@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compress uploaded Matrix images and videos transparently before forwarding to Tuwunel.
 
-Listens on RAYE_MEDIA_PROXY_BIND (default 192.168.8.201:8009), intercepts
+Listens on RAYE_MEDIA_PROXY_BIND (default 127.0.0.1:8009), intercepts
 POST /_matrix/media/{v3,r0}/upload, compresses:
   - Images (JPEG/PNG/WebP/BMP/TIFF) -> WebP quality 84, max 2048px, EXIF stripped
   - Videos (MP4/WebM/MOV/MKV/AVI)   -> H.264 CRF 24 + AAC 128k + faststart, max 1080p
@@ -30,7 +30,7 @@ except ImportError:
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s media-proxy: %(message)s")
 LOG = logging.getLogger("media-proxy")
 
-BIND_HOST = os.environ.get("RAYE_MEDIA_PROXY_HOST", "192.168.8.201")
+BIND_HOST = os.environ.get("RAYE_MEDIA_PROXY_HOST", "127.0.0.1")
 BIND_PORT = int(os.environ.get("RAYE_MEDIA_PROXY_PORT", "8009"))
 TUWUNEL_HOST = os.environ.get("RAYE_TUWUNEL_HOST", "127.0.0.1")
 TUWUNEL_PORT = int(os.environ.get("RAYE_TUWUNEL_PORT", "8008"))

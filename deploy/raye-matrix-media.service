@@ -8,7 +8,7 @@ Type=simple
 User=raye-community
 Group=raye-community
 ExecStart=/usr/bin/python3 /opt/raye/community/deploy/media_proxy.py
-Environment=RAYE_MEDIA_PROXY_HOST=192.168.8.201
+Environment=RAYE_MEDIA_PROXY_HOST=192.0.2.10
 Environment=RAYE_MEDIA_PROXY_PORT=8009
 Environment=RAYE_TUWUNEL_HOST=127.0.0.1
 Environment=RAYE_TUWUNEL_PORT=8008

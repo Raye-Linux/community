@@ -55,6 +55,7 @@
     }
     el.textContent = text;
     el.style.background = isErr ? "#c0392b" : "var(--raye-accent, #7b3cff)";
+    el.style.color = isErr ? "" : "var(--raye-accent-on, #fff)";
     el.style.opacity = "1";
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { el.style.opacity = "0"; }, 2600);
@@ -97,7 +98,7 @@
         background: transparent; color: #b5b1c7; border: none; border-radius: 8px;
         padding: 7px 14px; font-size: 13px; font-weight: 600; cursor: pointer;
       }
-      .rss-tab.active { background: #7b3cff; color: #fff; }
+      .rss-tab.active { background: #7b3cff; color: var(--raye-accent-on, #fff); }
       .rss-close {
         background: #272434; color: #d8d5e5; border: none; border-radius: 8px;
         width: 32px; height: 32px; font-size: 18px; cursor: pointer;
@@ -124,7 +125,7 @@
         color: #8f8aa6; padding: 10px 6px 2px; display: flex; justify-content: space-between;
       }
       .rss-btn {
-        background: #7b3cff; color: #fff; border: none; border-radius: 8px;
+        background: #7b3cff; color: var(--raye-accent-on, #fff); border: none; border-radius: 8px;
         padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer;
       }
       .rss-btn.sec { background: #292638; color: #e2e0ee; }

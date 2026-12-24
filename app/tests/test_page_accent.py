@@ -27,7 +27,12 @@ def main():
     assert code == ("s='a{background:var(--raye-accent,#7b3cff);color: var(--raye-accent-light,#8d55ff)}';"
                     "r={color:'#7b3cff'}"), code
     names = set(re.findall(r'"(--raye-[a-z-]+)"', (ROOT / "app/look.js").read_text()))
-    assert names == set(re.findall(r'"(--raye-[a-z-]+)"', (ROOT / "deploy/brand-cinny.py").read_text())), names
+    shades = set(re.findall(r'"(--raye-[a-z-]+)"', (ROOT / "deploy/brand-cinny.py").read_text()))
+    assert names == shades | {"--raye-accent-on"}, names
+    # white is not readable on a light accent: the text on it follows too
+    for script in (ROOT / "deploy/matrix-web").glob("*.js"):
+        for rule in re.findall(r"\{[^{}]*background: \"?(?:var\(--raye-accent|#7b3cff)[^{}]*\}", script.read_text()):
+            assert not re.search(r"[^-]color: \"?#fff", rule), (script.name, rule)
 
 
 if __name__ == "__main__":

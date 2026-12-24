@@ -384,7 +384,7 @@ window.addEventListener("hashchange", openSignIn);
       alignItems: "center",
       justifyContent: "center",
       background: "var(--raye-accent, #7b3cff)",
-      color: "#ffffff",
+      color: "var(--raye-accent-on, #ffffff)",
       border: "none",
       borderRadius: "8px",
       padding: "6px 12px",
@@ -500,7 +500,7 @@ window.addEventListener("hashchange", openSignIn);
     reloadBtn.textContent = isFr ? "Actualiser" : "Reload";
     Object.assign(reloadBtn.style, {
       background: "var(--raye-accent, #7b3cff)",
-      color: "#ffffff",
+      color: "var(--raye-accent-on, #ffffff)",
       border: "none",
       borderRadius: "999px",
       padding: "5px 12px",

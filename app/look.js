@@ -1,9 +1,9 @@
 .pragma library
 // The page takes the accent of the desktop: the person's, or the one of the
-// look. Its styles use four variables and fall back on Raye's violet
+// look. Its styles use five variables and fall back on Raye's violet
 // (deploy/brand-cinny.py), so nothing is set for the default accent.
 
-const NAMES = { accent: "--raye-accent", light: "--raye-accent-light", text: "--raye-accent-text", soft: "--raye-accent-soft" };
+const NAMES = { accent: "--raye-accent", light: "--raye-accent-light", text: "--raye-accent-text", soft: "--raye-accent-soft", on: "--raye-accent-on" };
 
 // only a plain colour goes into the page
 function plain(color) {

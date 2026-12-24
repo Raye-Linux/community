@@ -74,7 +74,7 @@ ApplicationWindow {
                 'QtObject {\n' +
                 '  readonly property var accents: Tokens.defaultAccent ? null : ({\n' +
                 '    accent: String(Tokens.accent), light: String(Tokens.accentHover), text: String(Tokens.accentText),\n' +
-                '    soft: String(Qt.tint("#17161b", Qt.alpha(Tokens.accent, 0.3)))\n' +
+                '    soft: String(Qt.tint("#17161b", Qt.alpha(Tokens.accent, 0.3))), on: String(Tokens.textOnAccent)\n' +
                 '  })\n' +
                 '}',
                 win,

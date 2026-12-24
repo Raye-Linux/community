@@ -6,6 +6,7 @@ import QtQuick.Layouts
 import QtQuick.Window
 import QtWebEngine
 import "navigation.js" as Nav
+import "look.js" as Look
 
 ApplicationWindow {
     id: win
@@ -59,6 +60,36 @@ ApplicationWindow {
         }
     }
 
+    // The accent of the desktop, on a PC with Raye's style; null elsewhere
+    // and for the default violet, which the page has by itself.
+    property var style: null
+    readonly property var accents: style ? style.accents : null
+    onAccentsChanged: showAccent()
+
+    function readStyle() {
+        try {
+            win.style = Qt.createQmlObject(
+                'import QtQuick\n' +
+                'import org.raye.ui\n' +
+                'QtObject {\n' +
+                '  readonly property var accents: Tokens.defaultAccent ? null : ({\n' +
+                '    accent: String(Tokens.accent), light: String(Tokens.accentHover), text: String(Tokens.accentText),\n' +
+                '    soft: String(Qt.tint("#17161b", Qt.alpha(Tokens.accent, 0.3)))\n' +
+                '  })\n' +
+                '}',
+                win,
+                "rayeStyle"
+            );
+        } catch (e) {
+            win.style = null;
+        }
+    }
+
+    function showAccent() {
+        if (Nav.origin(view.url) === Nav.origin(win.home))
+            view.runJavaScript(Look.script(win.accents));
+    }
+
     function reveal() {
         showNormal();
         raise();
@@ -104,6 +135,7 @@ ApplicationWindow {
         if (profile.httpUserAgent.indexOf("RayeCommunityDesktop") === -1)
             profile.httpUserAgent = profile.httpUserAgent + " RayeCommunityDesktop";
         win.initRayeAccountBridge();
+        win.readStyle();
         const notifications = profile.queryPermission(win.home, WebEnginePermission.Notifications);
         if (notifications.state === WebEnginePermission.Ask)
             notifications.grant();
@@ -217,8 +249,10 @@ ApplicationWindow {
                     && info.errorDomain !== WebEngineLoadingInfo.NoErrorDomain
                     && !(info.errorDomain === WebEngineLoadingInfo.HttpStatusCodeDomain && info.errorCode >= 400 && info.errorCode < 500))
                 win.failed = true;
-            else if (info.status === WebEngineLoadingInfo.LoadSucceededStatus)
+            else if (info.status === WebEngineLoadingInfo.LoadSucceededStatus) {
                 win.failed = false;
+                win.showAccent();
+            }
         }
         onTitleChanged: win.title = title ? title : "Raye Community"
     }

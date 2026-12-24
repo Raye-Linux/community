@@ -54,7 +54,7 @@
       document.body.appendChild(el);
     }
     el.textContent = text;
-    el.style.background = isErr ? "#c0392b" : "#7b3cff";
+    el.style.background = isErr ? "#c0392b" : "var(--raye-accent, #7b3cff)";
     el.style.opacity = "1";
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { el.style.opacity = "0"; }, 2600);

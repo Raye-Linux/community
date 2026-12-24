@@ -67,7 +67,10 @@ palette = {
     "#1a1a1a": "#121116", "#262626": "#17161b", "#333333": "#1b1a20",
     "#404040": "#222128", "#f2f2f2": "#f2f1f5", "#bdb6ec": "#b28cff",
     "#b2aae9": "#8d55ff", "#ada3e8": "#7b3cff", "#413c65": "#35245c",
+    "#2c2843": "#121116",
 }
+# the borders and hover shades of the soft accent: the soft one with some white
+shades = {"#494370": 10, "#50497b": 14, "#575086": 22}
 # The desktop window sets these when the person picked another accent colour
 # or desktop look (app/look.js); in a browser the violet stands.
 accents = {
@@ -78,6 +81,8 @@ accents = {
 
 def follow_accent(color):
     color = color.lower()
+    if color in shades:
+        return f"color-mix(in srgb,var(--raye-accent-soft,#35245c),#fff {shades[color]}%)"
     return f"var({accents[color]},{color})" if color in accents else color
 
 

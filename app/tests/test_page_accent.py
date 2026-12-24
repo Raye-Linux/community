@@ -17,13 +17,14 @@ def main():
         (dist / "assets").mkdir()
         (dist / "index.html").write_text("<head><title>Cinny</title></head>")
         (dist / "manifest.json").write_text("{}")
-        (dist / "assets" / "a.css").write_text(".d{--x:#ADA3E8;--y:#bdb6ec;--z:#1a1a1a;--w:#ada3e8b3;color:#123456}")
+        (dist / "assets" / "a.css").write_text(".d{--x:#ADA3E8;--y:#bdb6ec;--z:#1a1a1a;--w:#ada3e8b3;color:#123456;--l:#575086}")
         (dist / "own.js").write_text("s='a{background:#7b3cff;color: #8d55ff}';r={color:'#7b3cff'}")
         subprocess.run([sys.executable, "-I", ROOT / "deploy/brand-cinny.py", dist], check=True)
         css = (dist / "assets" / "a.css").read_text()
         code = (dist / "own.js").read_text()
     assert css == (".d{--x:var(--raye-accent,#7b3cff);--y:var(--raye-accent-text,#b28cff);"
-                   "--z:#121116;--w:#ada3e8b3;color:#123456}"), css
+                   "--z:#121116;--w:#ada3e8b3;color:#123456;"
+                   "--l:color-mix(in srgb,var(--raye-accent-soft,#35245c),#fff 22%)}"), css
     assert code == ("s='a{background:var(--raye-accent,#7b3cff);color: var(--raye-accent-light,#8d55ff)}';"
                     "r={color:'#7b3cff'}"), code
     names = set(re.findall(r'"(--raye-[a-z-]+)"', (ROOT / "app/look.js").read_text()))

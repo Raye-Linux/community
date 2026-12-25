@@ -84,7 +84,7 @@
         transition: background 120ms ease, transform 100ms ease;
       }
       .rds-pill:hover { background: #383a40; }
-      .rds-pill.primary { background: #7b3cff; color: #fff; }
+      .rds-pill.primary { background: #7b3cff; color: var(--raye-accent-on, #fff); }
       .rds-pill.primary:hover { background: #8d55ff; }
       .rds-pill.green { background: #23a55a; color: #fff; }
       .rds-pill.danger { background: #da373c; color: #fff; }
@@ -158,7 +158,7 @@
       .rds-tile-avatar {
         width: 72px; height: 72px; border-radius: 50%; background: #7b3cff;
         display: flex; align-items: center; justify-content: center;
-        font-size: 26px; font-weight: 700; color: #fff;
+        font-size: 26px; font-weight: 700; color: var(--raye-accent-on, #fff);
       }
       .rds-tile-label {
         position: absolute; left: 10px; bottom: 10px;
@@ -166,7 +166,7 @@
         font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px;
       }
       .rds-host-tag {
-        background: #7b3cff; color: #fff; font-size: 10px; font-weight: 700;
+        background: #7b3cff; color: var(--raye-accent-on, #fff); font-size: 10px; font-weight: 700;
         padding: 1px 6px; border-radius: 4px; text-transform: uppercase;
       }
       .rds-call-bar {

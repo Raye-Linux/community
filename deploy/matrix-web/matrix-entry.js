@@ -383,8 +383,8 @@ window.addEventListener("hashchange", openSignIn);
       display: deferredPrompt ? "inline-flex" : "none",
       alignItems: "center",
       justifyContent: "center",
-      background: "#7b3cff",
-      color: "#ffffff",
+      background: "var(--raye-accent, #7b3cff)",
+      color: "var(--raye-accent-on, #ffffff)",
       border: "none",
       borderRadius: "8px",
       padding: "6px 12px",
@@ -499,8 +499,8 @@ window.addEventListener("hashchange", openSignIn);
     reloadBtn.type = "button";
     reloadBtn.textContent = isFr ? "Actualiser" : "Reload";
     Object.assign(reloadBtn.style, {
-      background: "#7b3cff",
-      color: "#ffffff",
+      background: "var(--raye-accent, #7b3cff)",
+      color: "var(--raye-accent-on, #ffffff)",
       border: "none",
       borderRadius: "999px",
       padding: "5px 12px",

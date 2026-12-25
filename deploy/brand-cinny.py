@@ -67,12 +67,35 @@ palette = {
     "#1a1a1a": "#121116", "#262626": "#17161b", "#333333": "#1b1a20",
     "#404040": "#222128", "#f2f2f2": "#f2f1f5", "#bdb6ec": "#b28cff",
     "#b2aae9": "#8d55ff", "#ada3e8": "#7b3cff", "#413c65": "#35245c",
+    "#2c2843": "#121116",
 }
+# the borders and hover shades of the soft accent: the soft one with some white
+shades = {"#494370": 10, "#50497b": 14, "#575086": 22}
+# The desktop window sets these when the person picked another accent colour
+# or desktop look (app/look.js); in a browser the violet stands.
+accents = {
+    "#b28cff": "--raye-accent-text", "#8d55ff": "--raye-accent-light",
+    "#7b3cff": "--raye-accent", "#35245c": "--raye-accent-soft",
+}
+
+
+def follow_accent(color):
+    color = color.lower()
+    if color in shades:
+        return f"color-mix(in srgb,var(--raye-accent-soft,#35245c),#fff {shades[color]}%)"
+    return f"var({accents[color]},{color})" if color in accents else color
+
+
 for asset in (dist / "assets").glob("*.css"):
     css = asset.read_text()
     css = re.sub(r"#[0-9a-fA-F]{6}(?![\da-fA-F])",
-                 lambda match: palette.get(match[0].lower(), match[0]), css)
+                 lambda match: follow_accent(palette.get(match[0].lower(), match[0])), css)
     asset.write_text(css)
+# the styles written in Raye's own scripts; a quoted colour is a role's, not the accent
+for script in dist.glob("*.js"):
+    code = script.read_text()
+    script.write_text(re.sub(r"(?<=:)( ?)(#7b3cff|#8d55ff|#b28cff)(?![\da-fA-F])",
+                             lambda match: match[1] + follow_accent(match[2]), code, flags=re.I))
 
 # Write build version stamp so open web/PWA/desktop clients can prompt users to reload on updates.
 (dist / "version.json").write_text(

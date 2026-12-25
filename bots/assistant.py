@@ -439,7 +439,7 @@ async def run() -> None:
     localpart = os.environ.get("RAYE_ASSISTANT_LOCALPART", "raye-assistant")
     state_dir = Path(os.environ.get("STATE_DIRECTORY", "/var/lib/raye-matrix-assistant"))
     support_dir = Path(os.environ.get("RAYE_SUPPORT_DIR", "/opt/raye/site/backend/raye_site"))
-    ollama_url = os.environ.get("RAYE_AI_OLLAMA_URL", "http://192.168.8.226:11434").rstrip("/")
+    ollama_url = os.environ.get("RAYE_AI_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
     ollama_model = os.environ.get("RAYE_AI_MODEL", "TechorayeAI:latest")
     claude_key = _read_optional_secret("RAYE_AI_ANTHROPIC_KEY", "anthropic-api-key")
     access_token = _read_optional_secret("RAYE_MATRIX_BOT_TOKEN", "matrix-assistant-token")

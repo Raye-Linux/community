@@ -52,6 +52,48 @@ index 2942a83..fcecca5 100644
          mentionData.room = true;
        }
  
+diff --git a/src/app/components/nav/styles.css.ts b/src/app/components/nav/styles.css.ts
+index 48b2a4d..fd469a8 100644
+--- a/src/app/components/nav/styles.css.ts
++++ b/src/app/components/nav/styles.css.ts
+@@ -65,7 +65,8 @@ const NavItemBase = style({
+       backgroundColor: ContainerActive,
+     },
+     '&[aria-selected=true]': {
+-      backgroundColor: ContainerActive,
++      backgroundColor: color.Primary.Container,
++      color: color.Primary.OnContainer,
+     },
+     [`&:has(.${NavLink}:focus-visible)`]: {
+       outline: `${config.borderWidth.B600} solid ${ContainerLine}`,
+diff --git a/src/app/components/room-avatar/RoomAvatar.tsx b/src/app/components/room-avatar/RoomAvatar.tsx
+index cbcd626..ba50537 100644
+--- a/src/app/components/room-avatar/RoomAvatar.tsx
++++ b/src/app/components/room-avatar/RoomAvatar.tsx
+@@ -10,8 +10,9 @@ type RoomAvatarProps = {
+   src?: string;
+   alt?: string;
+   renderFallback: () => ReactNode;
++  accent?: boolean;
+ };
+-export function RoomAvatar({ roomId, src, alt, renderFallback }: RoomAvatarProps) {
++export function RoomAvatar({ roomId, src, alt, renderFallback, accent }: RoomAvatarProps) {
+   const [error, setError] = useState(false);
+ 
+   const handleLoad: ReactEventHandler<HTMLImageElement> = (evt) => {
+@@ -21,7 +22,11 @@ export function RoomAvatar({ roomId, src, alt, renderFallback }: RoomAvatarProps
+   if (!src || error) {
+     return (
+       <AvatarFallback
+-        style={{ backgroundColor: colorMXID(roomId ?? ''), color: color.Surface.Container }}
++        style={
++          accent
++            ? { backgroundColor: color.Primary.Main, color: color.Primary.OnMain }
++            : { backgroundColor: colorMXID(roomId ?? ''), color: color.Surface.Container }
++        }
+         className={css.RoomAvatar}
+       >
+         {renderFallback()}
 diff --git a/src/app/components/room-intro/RoomIntro.tsx b/src/app/components/room-intro/RoomIntro.tsx
 index ce55099..cf107c3 100644
 --- a/src/app/components/room-intro/RoomIntro.tsx
@@ -80,6 +122,22 @@ index 27adadb..d97e784 100644
          </Text>
        </Box>
      </Box>
+diff --git a/src/app/components/unread-badge/UnreadBadge.tsx b/src/app/components/unread-badge/UnreadBadge.tsx
+index f8bfefa..a8cfdaf 100644
+--- a/src/app/components/unread-badge/UnreadBadge.tsx
++++ b/src/app/components/unread-badge/UnreadBadge.tsx
+@@ -20,9 +20,9 @@ export function UnreadBadgeCenter({ children }: { children: ReactNode }) {
+ export function UnreadBadge({ highlight, count }: UnreadBadgeProps) {
+   return (
+     <Badge
+-      variant={highlight ? 'Success' : 'Secondary'}
++      variant="Primary"
+       size={count > 0 ? '400' : '200'}
+-      fill="Solid"
++      fill={highlight || count === 0 ? 'Solid' : 'Soft'}
+       radii="Pill"
+       outlined={false}
+     >
 diff --git a/src/app/components/user-avatar/UserAvatar.tsx b/src/app/components/user-avatar/UserAvatar.tsx
 index d9de9b7..b3cff79 100644
 --- a/src/app/components/user-avatar/UserAvatar.tsx
@@ -185,6 +243,19 @@ index 78d201e..af7f75e 100644
              {creator ? <CreatorChip /> : <PowerChip userId={userId} />}
              {userId !== myUserId && <MutualRoomsChip userId={userId} />}
              {userId !== myUserId && <OptionsChip userId={userId} />}
+diff --git a/src/app/features/room-nav/RoomNavItem.tsx b/src/app/features/room-nav/RoomNavItem.tsx
+index 0834111..f391d01 100644
+--- a/src/app/features/room-nav/RoomNavItem.tsx
++++ b/src/app/features/room-nav/RoomNavItem.tsx
+@@ -358,7 +358,7 @@ export function RoomNavItem({
+               )}
+             </Avatar>
+             <Box as="span" grow="Yes">
+-              <Text priority={unread ? '500' : '300'} as="span" size="Inherit" truncate>
++              <Text priority={unread || selected ? '500' : '300'} as="span" size="Inherit" truncate>
+                 {roomName}
+               </Text>
+             </Box>
 diff --git a/src/app/features/room-settings/RoomSettings.tsx b/src/app/features/room-settings/RoomSettings.tsx
 index 8601c36..f1806e4 100644
 --- a/src/app/features/room-settings/RoomSettings.tsx
@@ -387,7 +458,7 @@ index d920507..d924f78 100644
      count: PLTagOrRoomMember.length,
 diff --git a/src/app/features/room/RayeChannelBanner.tsx b/src/app/features/room/RayeChannelBanner.tsx
 new file mode 100644
-index 0000000..821e14c
+index 0000000..dcdf718
 --- /dev/null
 +++ b/src/app/features/room/RayeChannelBanner.tsx
 @@ -0,0 +1,310 @@
@@ -864,10 +935,26 @@ index ae42da8..8023780 100644
      </PowerLevelsContextProvider>
    );
 diff --git a/src/app/features/room/RoomInput.tsx b/src/app/features/room/RoomInput.tsx
-index 4667542..c3fe79e 100644
+index 4667542..9fb6e35 100644
 --- a/src/app/features/room/RoomInput.tsx
 +++ b/src/app/features/room/RoomInput.tsx
-@@ -343,6 +343,33 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
+@@ -27,6 +27,7 @@ import {
+   Text,
+   config,
+   toRem,
++  color,
+ } from 'folds';
+ 
+ import { useMatrixClient } from '../../hooks/useMatrixClient';
+@@ -161,6 +162,7 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
+       legacyUsernameColor || direct ? colorMXID(replyUserID ?? '') : replyPowerColor;
+ 
+     const [uploadBoard, setUploadBoard] = useState(true);
++    const [hasText, setHasText] = useState(false);
+     const [selectedFiles, setSelectedFiles] = useAtom(roomIdToUploadItemsAtomFamily(roomId));
+     const uploadFamilyObserverAtom = createUploadFamilyObserverAtom(
+       roomUploadAtomFamily,
+@@ -343,6 +345,33 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
        const body = plainText;
        const formattedBody = customHtml;
        const mentionData = getMentions(mx, roomId, editor);
@@ -901,6 +988,33 @@ index 4667542..c3fe79e 100644
  
        const content: IContent = {
          msgtype: msgType,
+@@ -540,6 +569,7 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
+           editableName="RoomInput"
+           editor={editor}
+           placeholder="Send a message..."
++          onChange={() => setHasText(!isEmptyEditor(editor))}
+           onKeyDown={handleKeyDown}
+           onKeyUp={handleKeyUp}
+           onPaste={handlePaste}
+@@ -669,7 +699,17 @@ export const RoomInput = forwardRef<HTMLDivElement, RoomInputProps>(
+                   </PopOut>
+                 )}
+               </UseStateProvider>
+-              <IconButton onClick={submit} variant="SurfaceVariant" size="300" radii="300">
++              <IconButton
++                onClick={submit}
++                variant="SurfaceVariant"
++                style={
++                  hasText || selectedFiles.length > 0
++                    ? { backgroundColor: color.Primary.Main, color: color.Primary.OnMain }
++                    : undefined
++                }
++                size="300"
++                radii="300"
++              >
+                 <Icon src={Icons.Send} />
+               </IconButton>
+             </>
 diff --git a/src/app/features/room/RoomTimeline.tsx b/src/app/features/room/RoomTimeline.tsx
 index c533528..b540b53 100644
 --- a/src/app/features/room/RoomTimeline.tsx
@@ -2669,6 +2783,26 @@ index d87db96..008aa87 100644
            </>
          }
        />
+diff --git a/src/app/pages/client/sidebar/SpaceTabs.tsx b/src/app/pages/client/sidebar/SpaceTabs.tsx
+index 6fc528a..46b924d 100644
+--- a/src/app/pages/client/sidebar/SpaceTabs.tsx
++++ b/src/app/pages/client/sidebar/SpaceTabs.tsx
+@@ -456,6 +456,7 @@ function SpaceTab({
+                   roomId={space.roomId}
+                   src={getRoomAvatarUrl(mx, space, 96, useAuthentication) ?? undefined}
+                   alt={space.name}
++                  accent
+                   renderFallback={() => (
+                     <Text size={folder ? 'H6' : 'H4'}>{nameInitials(space.name, 2)}</Text>
+                   )}
+@@ -582,6 +583,7 @@ function ClosedSpaceFolder({
+                         roomId={space.roomId}
+                         src={getRoomAvatarUrl(mx, space, 96, useAuthentication) ?? undefined}
+                         alt={space.name}
++                        accent
+                         renderFallback={() => (
+                           <Text size="Inherit">
+                             <b>{nameInitials(space.name, 2)}</b>
 diff --git a/src/app/pages/client/sidebar/StatusTab.tsx b/src/app/pages/client/sidebar/StatusTab.tsx
 new file mode 100644
 index 0000000..102239b
@@ -3013,6 +3147,23 @@ index 0000000..fed1f0d
 +export type MobileDrawer = 'none' | 'channels' | 'members';
 +
 +export const mobileDrawerAtom = atom<MobileDrawer>('none');
+diff --git a/src/app/styles/CustomHtml.css.ts b/src/app/styles/CustomHtml.css.ts
+index 51f841b..76373ab 100644
+--- a/src/app/styles/CustomHtml.css.ts
++++ b/src/app/styles/CustomHtml.css.ts
+@@ -169,9 +169,9 @@ export const Mention = recipe({
+   variants: {
+     highlight: {
+       true: {
+-        backgroundColor: color.Success.Container,
+-        color: color.Success.OnContainer,
+-        boxShadow: `0 0 0 ${config.borderWidth.B300} ${color.Success.ContainerLine}`,
++        backgroundColor: color.Primary.Container,
++        color: color.Primary.OnContainer,
++        boxShadow: `0 0 0 ${config.borderWidth.B300} ${color.Primary.ContainerLine}`,
+       },
+     },
+     focus: {
 diff --git a/src/client/initMatrix.ts b/src/client/initMatrix.ts
 index 498d4f7..7c401ee 100644
 --- a/src/client/initMatrix.ts
@@ -3031,3 +3182,16 @@ index 498d4f7..7c401ee 100644
  };
  
  export const clearLoginData = async () => {
+diff --git a/src/index.css b/src/index.css
+index d469636..00d07c9 100644
+--- a/src/index.css
++++ b/src/index.css
+@@ -24,7 +24,7 @@
+ 
+ .dark-theme,
+ .butter-theme {
+-  --tc-link: hsl(213deg 100% 80%);
++  --tc-link: #bdb6ec;
+ 
+   --mx-uc-1: hsl(208, 100%, 75%);
+   --mx-uc-2: hsl(301, 100%, 80%);

@@ -8,9 +8,13 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import role_guard  # noqa: E402  (next to this script)
 
 # Raye Matrix room sync advisory lock, scoped to the PostgreSQL database.
 SYNC_LOCK_KEY = 1380796755
@@ -501,7 +505,7 @@ def sync_lock():
                 session.wait()
 
 
-def sync(matrix, lock_session, only_localpart=None):
+def sync(matrix, lock_session, only_localpart=None, guard_box=None):
     # Use a read-only database role via libpq settings or an explicit URL.
     rows = subprocess.check_output([*psql_args(), "-c", """
         SELECT coalesce(json_agg(json_build_object(
@@ -579,6 +583,14 @@ def sync(matrix, lock_session, only_localpart=None):
                 localpart=rec["localpart"],
             )
 
+    # With --user only one account is known here, so nobody else can be judged.
+    guard = role_guard.RoleGuard(
+        matrix, desired_pl, OWNER_LOCALPARTS, dynamic_tags,
+        env={"RAYE_ROLE_GUARD": "off"} if only_localpart else None,
+    )
+    if guard_box is not None:
+        guard_box.append(guard)
+
     joined = set(matrix.call("GET", "/joined_rooms")["joined_rooms"])
 
     # Build list of (alias, visibility, access_group) to reconcile.
@@ -636,11 +648,13 @@ def sync(matrix, lock_session, only_localpart=None):
                 if users.get(user, 0) >= 100:
                     continue
                 users.pop(user, None)
+        findings = guard.check(room, "#" + alias, levels["users"], users)
         if users != levels["users"]:
             if lock_session.poll() is not None:
                 raise RuntimeError("Lost the PostgreSQL advisory lock during Matrix room sync")
             levels["users"] = users
             matrix.state(room, "m.room.power_levels", data=levels)
+        guard.written(findings)
         current_tags = matrix.state(room, "in.cinny.room.power_level_tags", missing=True)
         if current_tags != dynamic_tags:
             try:
@@ -696,14 +710,32 @@ def sync(matrix, lock_session, only_localpart=None):
                 else:
                     if users.get(user, 0) < 100:
                         users.pop(user, None)
+            findings = guard.check(room, rname or room, levels["users"], users)
             if users != levels["users"]:
                 levels["users"] = users
                 matrix.state(room, "m.room.power_levels", data=levels)
+            guard.written(findings)
             current_tags = matrix.state(room, "in.cinny.room.power_level_tags", missing=True)
             if current_tags != dynamic_tags:
                 matrix.state(room, "in.cinny.room.power_level_tags", data=dynamic_tags)
         except Exception:
             pass
+
+
+def guarded_sync(matrix, lock_session, only_localpart, homeserver, domain):
+    """sync, then the role guard's messages (also when sync stops half way)."""
+    guards = []
+    try:
+        sync(matrix, lock_session, only_localpart=only_localpart, guard_box=guards)
+    finally:
+        if guards and guards[0].taken:
+            token = os.environ.get("RAYE_MATRIX_STAFF_TOKEN", "").strip()
+            staff = None
+            try:
+                staff = Matrix(homeserver, domain, token) if token else None
+            except (RuntimeError, OSError) as error:
+                role_guard.log(f"staff bot sign-in failed: {error}")
+            guards[0].tell(staff)
 
 
 def main():
@@ -721,7 +753,7 @@ def main():
         with lock as session:
             matrix = Matrix(args.homeserver, args.domain, os.environ["RAYE_MATRIX_ADMIN_TOKEN"])
             if args.command == "sync":
-                sync(matrix, session, only_localpart=args.user)
+                guarded_sync(matrix, session, args.user, args.homeserver, args.domain)
             elif args.command == "seed":
                 seed(matrix)
             else:

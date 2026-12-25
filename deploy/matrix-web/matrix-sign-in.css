@@ -1,3 +1,6 @@
+/* the accent of the desktop when the window sets one (app/look.js) */
+:root { --accent: var(--raye-accent, #7b3cff); --accent-hover: var(--raye-accent, #8d55ff); --link: var(--raye-accent-text, #b28cff); }
+#sign-in { color: var(--raye-accent-on, #fff); }
 body { display: grid; place-items: center; padding: 20px; }
 main { width: min(100%, 420px); padding: 32px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
 h1 { margin: 12px 0; }

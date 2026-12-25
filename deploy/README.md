@@ -4,8 +4,8 @@ Complete production deployment and Discord cutover guide for Raye Community on M
 
 ## Architecture
 
-- **Homeserver (`prod-01`):** `tuwunel.service` on `192.168.8.201:8008` (`server_name = "rayelinux.com"`, federation disabled, EdDSA JWT login enabled, local presence enabled, 32 MiB media limit). See `deploy/tuwunel.toml.example`.
-- **Auth & SSO bridge (`prod-01`):** `raye-community.service` on `192.168.8.201:8790` — exchanges Raye Account tickets (`rc1.*`, including desktop D-Bus silent login and browser `prompt=none` silent SSO), issues short-lived Matrix JWTs (`POST /api/matrix/token`), passes short-lived Raye Account avatar tokens (`av1.*`) for automatic Matrix avatar sync, and exposes `GET /api/stats`.
+- **Homeserver (`prod-01`):** `tuwunel.service` on `192.0.2.10:8008` (`server_name = "rayelinux.com"`, federation disabled, EdDSA JWT login enabled, local presence enabled, 32 MiB media limit). See `deploy/tuwunel.toml.example`.
+- **Auth & SSO bridge (`prod-01`):** `raye-community.service` on `192.0.2.10:8790` — exchanges Raye Account tickets (`rc1.*`, including desktop D-Bus silent login and browser `prompt=none` silent SSO), issues short-lived Matrix JWTs (`POST /api/matrix/token`), passes short-lived Raye Account avatar tokens (`av1.*`) for automatic Matrix avatar sync, and exposes `GET /api/stats`.
 - **Account server (`data-01`):** `raye-account-server` — issues `POST /v1/community/ticket` (desktop auto-connect), `GET /account/community/ticket?prompt=none` (browser silent SSO), and `GET /v1/community/avatar` (CORS-scoped Raye Account profile picture handoff).
 - **Web client (`infra-01`):** Branded Cinny v4.12.8 built with `deploy/build-cinny.sh` and served at `/srv/raye-matrix/cinny/` via `deploy/nginx-matrix.conf` (E2EE via `matrix-sdk-crypto-wasm`, image uploads, encrypted DMs, Discord-style status/presence picker, Raye Night theme, clean sign-out handoff).
 - **Bots (`prod-01`):**
@@ -42,6 +42,7 @@ Complete production deployment and Discord cutover guide for Raye Community on M
 6. **Bots & Sync timer (`prod-01`):**
    - Install `deploy/raye-matrix-assistant.service`, `deploy/raye-matrix-staff.service`, `deploy/raye-matrix-sync.service`, and `deploy/raye-matrix-sync.timer` to `/etc/systemd/system/`.
    - Enable and start them (`systemctl enable --now raye-matrix-assistant raye-matrix-staff raye-matrix-sync.timer`).
+   - Role guard: `RAYE_ROLE_GUARD=off|watch|on` (default `watch`, only logs) in `/etc/raye-community/matrix-sync.env` and `/etc/raye-community/staff-bot.env`. `on` needs `RAYE_MATRIX_STAFF_TOKEN` (an access token of `@raye-staff`) in `matrix-sync.env` to send its message. Other bots that hold a role go in `RAYE_ROLE_GUARD_SERVICE` (comma separated localparts).
 7. **Desktop package (`raye-community`):**
    - Build and publish `raye-community` package with `raye-community-window` + updated `app/raye-community.qml` (tray, notifications, Qt6 load handling, and `org.raye.account` silent auto-connect).
 8. **Replace Discord:**

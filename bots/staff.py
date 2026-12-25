@@ -94,6 +94,15 @@ def render_transcript(ticket: dict[str, Any], events: list[dict[str, Any]], clos
     return "\n".join(lines) + "\n"
 
 
+def _may_spread_raise(sender: str) -> bool:
+    """With the role guard on, only the owner's raises are copied to other rooms:
+    the others go back where they were made, at the next role sync."""
+    if os.environ.get("RAYE_ROLE_GUARD", "").strip().lower() != "on":
+        return True
+    owners = os.environ.get("RAYE_MATRIX_OWNER", "raye-techoraye,techoraye").lower().split(",")
+    return sender.split(":", 1)[0].lstrip("@").lower() in [o.strip() for o in owners]
+
+
 class StaffBot:
     def __init__(
         self,
@@ -744,7 +753,8 @@ class StaffBot:
         if not self.rooms_script or not self.rooms_script.exists() or not self.admin_token:
             await self.client.send_message(room_id, "Role sync script or admin token is not configured on this bot.")
             return
-        env = dict(os.environ, RAYE_MATRIX_ADMIN_TOKEN=self.admin_token)
+        env = dict(os.environ, RAYE_MATRIX_ADMIN_TOKEN=self.admin_token,
+                   RAYE_MATRIX_STAFF_TOKEN=self.client.access_token)
         proc = await asyncio.create_subprocess_exec(
             "python3", str(self.rooms_script), "sync",
             "--homeserver", self.client.homeserver,
@@ -848,6 +858,8 @@ class StaffBot:
                 continue
             old_pl = old_users.get(uid)
             new_pl = new_users.get(uid)
+            if int(new_pl or 0) > int(old_pl or 0) and not _may_spread_raise(sender):
+                continue
             if old_pl != new_pl:
                 changed.append((uid, int(new_pl) if new_pl is not None else None))
         if not changed:
@@ -1162,7 +1174,8 @@ async def run() -> None:
                                 "python3", "-E", "-s", "-B", str(rooms_script),
                                 "sync", "--homeserver", homeserver, "--domain", domain,
                             ],
-                            env={**os.environ, "RAYE_MATRIX_ADMIN_TOKEN": admin_token},
+                            env={**os.environ, "RAYE_MATRIX_ADMIN_TOKEN": admin_token,
+                                 "RAYE_MATRIX_STAFF_TOKEN": client.access_token},
                             capture_output=True,
                             timeout=45,
                             check=False,

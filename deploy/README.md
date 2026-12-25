@@ -42,6 +42,7 @@ Complete production deployment and Discord cutover guide for Raye Community on M
 6. **Bots & Sync timer (`prod-01`):**
    - Install `deploy/raye-matrix-assistant.service`, `deploy/raye-matrix-staff.service`, `deploy/raye-matrix-sync.service`, and `deploy/raye-matrix-sync.timer` to `/etc/systemd/system/`.
    - Enable and start them (`systemctl enable --now raye-matrix-assistant raye-matrix-staff raye-matrix-sync.timer`).
+   - Role guard: `RAYE_ROLE_GUARD=off|watch|on` (default `watch`, only logs) in `/etc/raye-community/matrix-sync.env` and `/etc/raye-community/staff-bot.env`. `on` needs `RAYE_MATRIX_STAFF_TOKEN` (an access token of `@raye-staff`) in `matrix-sync.env` to send its message. Other bots that hold a role go in `RAYE_ROLE_GUARD_SERVICE` (comma separated localparts).
 7. **Desktop package (`raye-community`):**
    - Build and publish `raye-community` package with `raye-community-window` + updated `app/raye-community.qml` (tray, notifications, Qt6 load handling, and `org.raye.account` silent auto-connect).
 8. **Replace Discord:**

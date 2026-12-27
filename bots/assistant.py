@@ -2,7 +2,7 @@
 
 Answers Raye Linux questions in #help (including threads), on @mentions,
 on replies to the assistant, and in direct messages.
-Uses Claude API (with prompt caching) when configured, falling back to local Ollama,
+Uses local Ollama first, falling back to Claude Haiku (with prompt caching) when local AI is unavailable,
 grounded in the official support_facts.md + support_kb.json and live rayelinux.com/stats.json.
 """
 
@@ -27,7 +27,7 @@ LOG = logging.getLogger(__name__)
 CONTEXT_TTL = timedelta(minutes=15)
 MAX_CONVERSATIONS = 512
 MAX_OUTPUT = 768
-CLAUDE_MODEL = os.environ.get("RAYE_AI_CLAUDE_MODEL", "claude-sonnet-5-5")
+CLAUDE_MODEL = os.environ.get("RAYE_AI_CLAUDE_MODEL", "claude-haiku-5-5")
 
 POLICY = """You are Raye Assistant, the official automated Raye Linux community support assistant on Raye Community.
 Answer in the same language as the user (English or French; default to English if unclear). Use a few friendly sentences and at most 500 words.
@@ -499,7 +499,8 @@ async def run() -> None:
             messages = body["messages"]
             payload = {
                 "model": CLAUDE_MODEL,
-                "max_tokens": int(body.get("options", {}).get("num_predict") or MAX_OUTPUT),
+                "max_tokens": max(2048, int(body.get("options", {}).get("num_predict") or MAX_OUTPUT)),
+                "output_config": {"effort": "low"},
                 "system": system_blocks(messages[0]["content"]) + (
                     [{"type": "text", "text": body["stats"]}] if body.get("stats") else []
                 ),
@@ -508,7 +509,7 @@ async def run() -> None:
             headers = {"x-api-key": claude_key or "", "anthropic-version": "2023-06-01"}
             async with session.post(
                 "https://api.anthropic.com/v1/messages", json=payload, headers=headers,
-                timeout=aiohttp.ClientTimeout(total=20), allow_redirects=False,
+                timeout=aiohttp.ClientTimeout(total=25), allow_redirects=False,
             ) as resp:
                 if resp.status != 200:
                     raise ValueError(f"Claude HTTP {resp.status}")
@@ -516,32 +517,41 @@ async def run() -> None:
             text = "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
             if not text.strip():
                 raise ValueError("Claude returned empty text")
+            LOG.info("Answered by Claude %s", CLAUDE_MODEL)
             return {"message": {"content": text}, "done": True}
 
         async def ask_ollama(body: dict[str, Any]) -> dict[str, Any]:
+            body = dict(body, keep_alive=-1, think=False)
             if body.get("stats"):
-                body = dict(body)
                 stats = body.pop("stats")
                 body["messages"] = [
                     dict(body["messages"][0], content=body["messages"][0]["content"] + "\n\n" + stats)
                 ] + body["messages"][1:]
             async with session.post(
-                ollama_url + "/api/chat", json=body, allow_redirects=False
+                ollama_url + "/api/chat", json=body,
+                timeout=aiohttp.ClientTimeout(total=30), allow_redirects=False,
             ) as resp:
                 if resp.status != 200:
                     raise ValueError(f"Ollama HTTP {resp.status}")
-                return await resp.json()
+                data = await resp.json()
+            content = (data.get("message") or {}).get("content") if isinstance(data, dict) else None
+            if not data.get("done") or not isinstance(content, str) or not content.strip():
+                raise ValueError("Ollama returned empty response")
+            LOG.info("Answered by Ollama %s", ollama_model)
+            return data
 
         async def request_model(body: dict[str, Any]) -> dict[str, Any]:
             extra = await live_stats()
             if extra:
                 body = dict(body, stats=extra)
-            if claude_key:
-                try:
+            try:
+                return await ask_ollama(body)
+            except Exception as exc:
+                if claude_key:
+                    LOG.warning("Ollama unavailable (%s), falling back to Claude %s",
+                                type(exc).__name__, CLAUDE_MODEL)
                     return await ask_claude(body)
-                except Exception as exc:
-                    LOG.warning("Claude unavailable (%s), falling back to Ollama", type(exc).__name__)
-            return await ask_ollama(body)
+                raise
 
         brain = SupportBrain(
             request_model,
